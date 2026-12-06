@@ -662,15 +662,15 @@ func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
 	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, html: true, auth: true}, nil)
 	if err != nil {
 		// HTTP errors from the edit page can contain private fields. Keep
-		// the fixed engine and block diagnostics and omit page error bodies.
+		// fixed auth and block guidance while omitting page error bodies.
 		var ve *Error
 		if raw != nil && errors.As(err, &ve) {
-			if ve.Kind == KindBlocked {
+			if ve.Kind == KindAuth || ve.Kind == KindBlocked {
 				clean := *ve
 				clean.Body = ""
 				return out, &clean
 			}
-			err = c.statusError("GET "+path, ve.Status, nil)
+			err = c.statusError(ve.Endpoint, ve.Status, nil)
 		}
 		return out, err
 	}

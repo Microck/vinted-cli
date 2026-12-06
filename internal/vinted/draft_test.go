@@ -52,18 +52,30 @@ func TestDraftResolvesFlightReferences(t *testing.T) {
 	}
 }
 
-func TestDraftErrorDoesNotExposePrivateResponse(t *testing.T) {
-	f, c := newFake(t)
-	loggedIn(c)
-	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"message":"IMEI-SECRET"}`))
-	}
-	_, err := c.Draft(context.Background(), 123)
-	if err == nil || strings.Contains(err.Error(), "SECRET") {
-		t.Fatalf("err=%v", err)
-	}
-	if e, ok := err.(*Error); ok && strings.Contains(e.Body, "SECRET") {
-		t.Fatal("private body retained")
+func TestDraftRedactsResponseErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, guidance string
+		kind                 Kind
+	}{
+		{"generic", `{"message":"IMEI-SECRET"}`, "HTTP 400", KindGeneric},
+		{"verification", `{"code":115,"message":"IMEI-SECRET"}`, "/users/verification", KindAuth},
+		{"expired session", `{"message_code":"invalid_authentication_token","message":"IMEI-SECRET"}`, "vinted auth login", KindAuth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, c := newFake(t)
+			loggedIn(c)
+			f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(tc.body))
+			}
+			_, err := c.Draft(context.Background(), 123)
+			e, ok := err.(*Error)
+			if !ok || e.Kind != tc.kind || e.Status != http.StatusBadRequest || !strings.Contains(e.Msg, tc.guidance) {
+				t.Fatalf("unexpected error: %#v", err)
+			}
+			if e.Body != "" || strings.Contains(e.Msg, "SECRET") {
+				t.Fatalf("private response retained: %#v", e)
+			}
+		})
 	}
 }
