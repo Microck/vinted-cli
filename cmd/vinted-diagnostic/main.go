@@ -11,24 +11,37 @@ import (
 	"github.com/Microck/vinted-cli/internal/diagnostic"
 )
 
+const maxInput = 1 << 20
+
 func main() {
-	code := flag.Int("exit-code", -1, "exit code of the command being classified")
-	flag.Parse()
-	if *code < 0 || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "provide --exit-code and pipe captured stderr to stdin")
-		os.Exit(2)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("vinted-diagnostic", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	code := flags.Int("exit-code", -1, "exit code of the command being classified")
+	err := flags.Parse(args)
+	if err == flag.ErrHelp {
+		fmt.Fprintln(stdout, "Usage: vinted-diagnostic --exit-code N < captured-stderr.txt")
+		return 0
 	}
-	b, err := io.ReadAll(io.LimitReader(os.Stdin, (1<<20)+1))
+	if err != nil || *code < 0 || flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "provide --exit-code and pipe captured stderr to stdin")
+		return 2
+	}
+	captured, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cannot read diagnostic input")
-		os.Exit(1)
+		fmt.Fprintln(stderr, "cannot read diagnostic input")
+		return 1
 	}
-	if len(b) > 1<<20 {
-		fmt.Fprintln(os.Stderr, "diagnostic input exceeds 1 MiB")
-		os.Exit(2)
+	if len(captured) > maxInput {
+		fmt.Fprintln(stderr, "diagnostic input exceeds 1 MiB")
+		return 2
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(diagnostic.Classify(*code, string(b))); err != nil {
-		fmt.Fprintln(os.Stderr, "cannot write diagnostic result")
-		os.Exit(1)
+	if err := json.NewEncoder(stdout).Encode(diagnostic.Classify(*code, string(captured))); err != nil {
+		fmt.Fprintln(stderr, "cannot write diagnostic result")
+		return 1
 	}
+	return 0
 }

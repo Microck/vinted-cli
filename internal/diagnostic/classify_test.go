@@ -14,6 +14,7 @@ func TestClassifyUsesClosedVocabulary(t *testing.T) {
 		{0, "SECRET", "success", ""},
 		{7, "protocol_error [diagnostic: missing_set_cookie] SECRET", "api_changed", "missing_set_cookie"},
 		{7, "protocol_error [diagnostic: SECRET]", "api_changed", "protocol_error_without_detail"},
+		{7, "protocol_error [diagnostic: unknown]", "api_changed", "unknown"},
 		{5, "captcha SECRET", "blocked", "not_available"},
 		{99, "SECRET", "unknown", "not_available"},
 	} {

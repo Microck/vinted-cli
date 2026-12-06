@@ -26,7 +26,7 @@ func Classify(code int, stderr string) Result {
 	if strings.Contains(stderr, "protocol_error") {
 		out.Diagnostic = "protocol_error_without_detail"
 	}
-	known := []string{"invalid_cookie_rotation", "cookie_limit", "replacement_cookie_rejected", "renewal_redirect", "renewal_rejected", "response_not_json", "invalid_refresh_token", "invalid_access_token", "unsupported_token_type", "invalid_token_lifetime", "missing_token_expiry", "invalid_token_expiry", "success_check_failed", "missing_set_cookie", "protected_cookie_not_replaced", "no_renewal_evidence"}
+	known := []string{"invalid_cookie_rotation", "cookie_limit", "replacement_cookie_rejected", "renewal_redirect", "renewal_rejected", "response_not_json", "invalid_refresh_token", "invalid_access_token", "unsupported_token_type", "invalid_token_lifetime", "missing_token_expiry", "invalid_token_expiry", "success_check_failed", "missing_set_cookie", "protected_cookie_not_replaced", "no_renewal_evidence", "unknown"}
 	for _, value := range known {
 		if strings.Contains(stderr, "[diagnostic: "+value+"]") {
 			out.Diagnostic = value
