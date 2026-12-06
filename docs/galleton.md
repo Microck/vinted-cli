@@ -81,7 +81,7 @@ For a container or another supervisor, run `vinted auth service run` in the fore
 
 ## Egress, pacing and blocks
 
-The engine's adapter is generated, one provider per Vinted site: `vinted` for www.vinted.com
+The engine's adapter is generated, one provider per Vinted site: `vinted` for `www.vinted.com`
 (the same shape as galleton's `examples/adapters.vinted.json`), `vinted-fr`, `vinted-es`, and
 so on, plus `vinted-custom` for a `VINTED_BASE_URL`.
 
@@ -93,7 +93,7 @@ so on, plus `vinted-custom` for a `VINTED_BASE_URL`.
   headers. Both `access_token_web` and `refresh_token_web` must come back in `Set-Cookie`, and
   `expires_in` schedules the next renewal five minutes before expiry. Only a renewal may set
   those two cookies: a page that hands out guest tokens cannot replace them.
-- **Cookie scope.** www.vinted.com shares the tokens with its gateway api.www.vinted.com
+- **Cookie scope.** `www.vinted.com` shares the tokens with its gateway `api.www.vinted.com`
   through `.www.vinted.com`; national sites share theirs with `api.vinted.xx` through
   `.vinted.xx`.
 - **Blocks.** A Datadome or Cloudflare challenge (Datadome's even when served with HTTP
@@ -143,7 +143,17 @@ in-process refresh.
 `VINTED_GALLETON_DIR`, `VINTED_GALLETON_URL` or `VINTED_GALLETON_TOKEN_FILE` point the CLI at
 a daemon you run yourself. The CLI then neither starts nor stops it, and its adapter has to
 name the providers as above (galleton's `examples/adapters.vinted.json` covers
-www.vinted.com). Normal use leaves these unset.
+`www.vinted.com`). Normal use leaves these unset.
+
+## Renewal protocol diagnostics
+
+For a session engine `protocol_error`, the CLI can report a fixed diagnostic
+label derived from the engine's error. It may inspect the local engine status
+to obtain a more specific label; this does not repeat the provider request.
+Unrecognized messages receive the `unknown` label. The classification does not
+include raw provider messages or cookies and is a troubleshooting hint, not
+proof of the cause or confirmation that a login was rejected. It does not
+repair the renewal protocol.
 
 ## Verification
 

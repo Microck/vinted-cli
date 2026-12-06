@@ -31,9 +31,50 @@ type Client struct {
 
 // Error retains classification but never includes an upstream message or body.
 type Error struct {
-	Status  int
-	Code    string
-	RetryAt time.Time
+	Status     int
+	Code       string
+	Diagnostic string
+	RetryAt    time.Time
+}
+
+// protocolDiagnostic never returns untrusted upstream text.
+func protocolDiagnostic(message string) string {
+	switch message {
+	case "The provider returned an invalid or unsupported cookie rotation.":
+		return "invalid_cookie_rotation"
+	case "The provider returned more cookies than the session limit.":
+		return "cookie_limit"
+	case "The provider cookie rotation included a rejected replacement cookie.":
+		return "replacement_cookie_rejected"
+	case "The provider redirected renewal; redirects are intentionally not followed.":
+		return "renewal_redirect"
+	case "The provider rejected the renewal request.":
+		return "renewal_rejected"
+	case "Expected a JSON renewal response.":
+		return "response_not_json"
+	case "Invalid replacement refresh token.":
+		return "invalid_refresh_token"
+	case "The configured access-token field is missing or invalid.":
+		return "invalid_access_token"
+	case "Only OAuth Bearer access tokens are supported.":
+		return "unsupported_token_type"
+	case "Invalid token lifetime.":
+		return "invalid_token_lifetime"
+	case "Missing absolute token expiry.":
+		return "missing_token_expiry"
+	case "Invalid absolute token expiry.":
+		return "invalid_token_expiry"
+	case "The adapter's success check did not pass.":
+		return "success_check_failed"
+	case "The adapter requires a valid Set-Cookie renewal response.":
+		return "missing_set_cookie"
+	case "The renewal response did not replace every protected credential cookie.":
+		return "protected_cookie_not_replaced"
+	case "No renewal evidence: configure a token field, a success field, or require replacement cookies.":
+		return "no_renewal_evidence"
+	default:
+		return "unknown"
+	}
 }
 
 func (e *Error) Error() string {
@@ -97,6 +138,9 @@ func safeError(ctx context.Context, err error) error {
 	var e *sdk.Error
 	if errors.As(err, &e) {
 		out := &Error{Status: e.Status, Code: e.Code}
+		if e.Code == "protocol_error" {
+			out.Diagnostic = protocolDiagnostic(e.Message)
+		}
 		if t, perr := time.Parse(time.RFC3339Nano, e.RetryAt); perr == nil {
 			out.RetryAt = t
 		}
@@ -113,7 +157,21 @@ func (c *Client) Close() {
 }
 func (c *Client) Connect(ctx context.Context, id string, in Credentials) (Metadata, error) {
 	out, err := c.sdk.Connect(ctx, id, in)
-	return out, safeError(ctx, err)
+	return out, c.sessionError(ctx, id, err)
+}
+
+// A terminal error can be less specific than the stored session diagnostics.
+// Query the local daemon without repeating the provider request.
+func (c *Client) sessionError(ctx context.Context, id string, err error) error {
+	safe := safeError(ctx, err)
+	protocol, ok := safe.(*Error)
+	if !ok || protocol.Code != "protocol_error" || protocol.Diagnostic != "unknown" {
+		return safe
+	}
+	if meta, statusErr := c.sdk.Status(ctx, id); statusErr == nil && meta.Error != nil && meta.Error.Code == "protocol_error" {
+		protocol.Diagnostic = protocolDiagnostic(meta.Error.Message)
+	}
+	return protocol
 }
 func (c *Client) Status(ctx context.Context, id string) (Metadata, error) {
 	out, err := c.sdk.Status(ctx, id)
@@ -135,7 +193,7 @@ func (c *Client) List(ctx context.Context) ([]Metadata, error) {
 // never replayed, here or in the daemon.
 func (c *Client) Request(ctx context.Context, id, method, rawURL string, headers map[string]string, body []byte) (Response, error) {
 	out, err := c.sdk.Request(ctx, id, method, rawURL, headers, body)
-	return out, safeError(ctx, err)
+	return out, c.sessionError(ctx, id, err)
 }
 
 // Pause stops managed requests and renewals of a provider for d (clamped to
