@@ -203,15 +203,15 @@ func TestParseRSCResolvesRowsAndRefs(t *testing.T) {
 }
 
 func TestSplitRSCRowsHandlesTextAndHintRows(t *testing.T) {
-	stream := "1:\"$Sreact.fragment\"\n:HL[\"/a.css\",\"style\"]\na:T5,ab\ncd0:{\"x\":\"$undefined\",\"y\":\"$$dollar\",\"z\":\"$1\"}\n"
+	stream := "1:\"$Sreact.fragment\"\n:HL[\"/a.css\",\"style\"]\na:T5,ab\ncdb:T2,$10:{\"x\":\"$undefined\",\"y\":\"$$dollar\",\"z\":\"$1\",\"text\":\"$a\",\"literal\":\"$b\"}\n"
 	rows := splitRSCRows([]byte(stream))
-	if len(rows) != 3 {
+	if len(rows) != 5 {
 		t.Fatalf("rows = %v", rows)
 	}
 	p := &rscPage{rows: rows, cache: map[string]any{}}
 	v, _ := p.row("0")
 	got := p.resolve(v, 0).(map[string]any)
-	if got["x"] != nil || got["y"] != "$dollar" || got["z"] != "$Sreact.fragment" {
+	if got["x"] != nil || got["y"] != "$dollar" || got["z"] != "$Sreact.fragment" || got["text"] != "ab\ncd" || got["literal"] != "$1" {
 		t.Fatalf("resolved = %#v", got)
 	}
 }

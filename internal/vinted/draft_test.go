@@ -3,6 +3,7 @@ package vinted
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -38,13 +39,15 @@ func TestDraftRejectsNonDraft(t *testing.T) {
 func TestDraftResolvesFlightReferences(t *testing.T) {
 	f, c := newFake(t)
 	loggedIn(c)
+	description := "$f " + strings.Repeat("État neuf\n", 120)
 	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
-		stream := "0:{\"initialItemUploadData\":\"$1\"}\n1:{\"itemEditModel\":{\"id\":123,\"isDraft\":true,\"price\":\"\",\"title\":\"Referenced\"}}\n"
+		stream := "0:{\"initialItemUploadData\":\"$1\"}\n1:{\"itemEditModel\":{\"id\":123,\"isDraft\":true,\"price\":\"\",\"title\":\"Referenced\",\"description\":\"$2\"}}\n"
+		stream += fmt.Sprintf("2:T%x,%s", len(description), description)
 		encoded, _ := json.Marshal(stream)
 		_, _ = w.Write([]byte(`<script>self.__next_f.push([1,` + string(encoded) + `])</script>`))
 	}
 	d, err := c.Draft(context.Background(), 123)
-	if err != nil || d.Title != "Referenced" {
+	if err != nil || d.Title != "Referenced" || d.Description != description {
 		t.Fatalf("draft=%+v err=%v", d, err)
 	}
 }
