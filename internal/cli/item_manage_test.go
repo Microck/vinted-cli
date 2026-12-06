@@ -374,14 +374,6 @@ func TestItemCreateUploadsPhotosAndPublishes(t *testing.T) {
 	}
 }
 
-func TestAuthenticatedCategoryList(t *testing.T) {
-	h, _ := newSellerHarness(t)
-	r := h.must("", "category", "list", "--authenticated")
-	if !strings.Contains(r.stdout, "Trainers") {
-		t.Fatalf("categories: %s", r.stdout)
-	}
-}
-
 func TestItemCreateDraft(t *testing.T) {
 	h, lf := newSellerHarness(t)
 	out := decode[uploadedOut](t, h.must("", createArgs(testImage(t), "--draft", "--package-size", "medium")...).stdout)

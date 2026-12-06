@@ -271,3 +271,21 @@ func TestItemOpenValidatesWithoutRequests(t *testing.T) {
 		t.Fatalf("opened %v, requests %d -> %d", opened, before, h.fake.requestCount())
 	}
 }
+
+func TestAuthenticatedCategoryList(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	for _, flags := range [][]string{nil, {"--authenticated"}} {
+		r := h.must("", append([]string{"category", "list"}, flags...)...)
+		if !strings.Contains(r.stdout, "Trainers") {
+			t.Fatalf("categories: %s", r.stdout)
+		}
+	}
+	calls := lf.callsTo(http.MethodGet, "/api/v2/item_upload/catalogs")
+	if len(calls) != 2 {
+		t.Fatalf("catalog calls = %d, want 2", len(calls))
+	}
+	if lf.h.fake.authorized(&http.Request{Header: calls[0].Header}) ||
+		!lf.h.fake.authorized(&http.Request{Header: calls[1].Header}) {
+		t.Fatal("only --authenticated should send the account session")
+	}
+}
