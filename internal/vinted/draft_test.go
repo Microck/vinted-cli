@@ -12,10 +12,10 @@ func TestDraftRedactsPrivateFields(t *testing.T) {
 	f, c := newFake(t)
 	loggedIn(c)
 	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(rscPageOf(t, `{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":true,"title":"Nokia","imei":"SECRET","model":{"name":"Nokia 9300"}}}}`))
+		_, _ = w.Write(rscPageOf(t, `{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":true,"title":"Nokia","price":"12.50","catalogId":"7","imei":"SECRET","model":{"name":"Nokia 9300"}}}}`))
 	}
 	d, err := c.Draft(context.Background(), 123)
-	if err != nil || d.Title != "Nokia" || d.ModelName != "Nokia 9300" {
+	if err != nil || d.Title != "Nokia" || d.ModelName != "Nokia 9300" || d.Price != 12.50 || d.CatalogID != 7 {
 		t.Fatalf("draft=%+v err=%v", d, err)
 	}
 	b, _ := json.Marshal(d)
@@ -28,7 +28,7 @@ func TestDraftRejectsNonDraft(t *testing.T) {
 	f, c := newFake(t)
 	loggedIn(c)
 	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(rscPageOf(t, `{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":false}}}`))
+		_, _ = w.Write(rscPageOf(t, `{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":false,"model":"legacy"}}}`))
 	}
 	if _, err := c.Draft(context.Background(), 123); kindOf(err) != KindNotFound {
 		t.Fatalf("err=%v", err)
@@ -39,7 +39,7 @@ func TestDraftResolvesFlightReferences(t *testing.T) {
 	f, c := newFake(t)
 	loggedIn(c)
 	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
-		stream := "0:{\"initialItemUploadData\":\"$1\"}\n1:{\"itemEditModel\":{\"id\":123,\"isDraft\":true,\"title\":\"Referenced\"}}\n"
+		stream := "0:{\"initialItemUploadData\":\"$1\"}\n1:{\"itemEditModel\":{\"id\":123,\"isDraft\":true,\"price\":\"\",\"title\":\"Referenced\"}}\n"
 		encoded, _ := json.Marshal(stream)
 		_, _ = w.Write([]byte(`<script>self.__next_f.push([1,` + string(encoded) + `])</script>`))
 	}

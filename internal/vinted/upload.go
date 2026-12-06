@@ -661,14 +661,16 @@ func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
 	path := "/items/" + strconv.FormatInt(id, 10) + "/edit"
 	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, html: true, auth: true}, nil)
 	if err != nil {
-		// An authenticated edit page can contain private fields such as IMEI.
-		// Never retain its response body in a diagnostic error.
+		// HTTP errors from the edit page can contain private fields. Keep
+		// the fixed engine and block diagnostics and omit page error bodies.
 		var ve *Error
-		if errors.As(err, &ve) {
-			ve.Body = ""
-			if ve.Status != 0 {
-				ve.Msg = fmt.Sprintf("cannot read draft (HTTP %d)", ve.Status)
+		if raw != nil && errors.As(err, &ve) {
+			if ve.Kind == KindBlocked {
+				clean := *ve
+				clean.Body = ""
+				return out, &clean
 			}
+			err = c.statusError("GET "+path, ve.Status, nil)
 		}
 		return out, err
 	}
@@ -680,34 +682,46 @@ func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
 	if holder == nil {
 		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
 	}
-	data, ok := page.resolve(holder["initialItemUploadData"], 0).(map[string]any)
-	if !ok {
+	var data struct {
+		Item struct {
+			ID          json.Number          `json:"id"`
+			IsDraft     *bool                `json:"isDraft"`
+			Title       lenient[string]      `json:"title"`
+			Description lenient[string]      `json:"description"`
+			Currency    lenient[string]      `json:"currency"`
+			Price       lenient[json.Number] `json:"price"`
+			CatalogID   lenient[json.Number] `json:"catalogId"`
+			Model       lenient[struct {
+				Name string `json:"name"`
+			}] `json:"model"`
+		} `json:"itemEditModel"`
+	}
+	if err := page.decode(holder["initialItemUploadData"], &data); err != nil {
 		return out, &Error{Kind: KindAPIChanged, Msg: "draft data has an unexpected shape"}
 	}
-	item, ok := data["itemEditModel"].(map[string]any)
-	if !ok {
-		return out, &Error{Kind: KindAPIChanged, Msg: "draft item has an unexpected shape"}
-	}
-	isDraft, ok := item["isDraft"].(bool)
-	if !ok || item["id"] == nil {
+	item := data.Item
+	itemID, err := item.ID.Int64()
+	if err != nil || item.IsDraft == nil {
 		return out, &Error{Kind: KindAPIChanged, Msg: "draft identity has an unexpected shape"}
 	}
-	if fmt.Sprint(item["id"]) != strconv.FormatInt(id, 10) || !isDraft {
+	if itemID != id || !*item.IsDraft {
 		return out, NotFound("draft %d was not found", id)
 	}
-	out.ID = id
-	out.Title, _ = item["title"].(string)
-	out.Description, _ = item["description"].(string)
-	out.Currency, _ = item["currency"].(string)
-	if n, ok := item["price"].(json.Number); ok {
-		out.Price, _ = n.Float64()
+	out = DraftInfo{
+		ID: id, Title: item.Title.V, Description: item.Description.V, Currency: item.Currency.V,
+		ModelName: item.Model.V.Name,
 	}
-	if n, ok := item["catalogId"].(json.Number); ok {
-		i, _ := n.Int64()
-		out.CatalogID = int(i)
+	if item.Price.V != "" {
+		out.Price, err = item.Price.V.Float64()
+		if err != nil {
+			return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft price has an unexpected shape"}
+		}
 	}
-	if m, ok := item["model"].(map[string]any); ok {
-		out.ModelName, _ = m["name"].(string)
+	if item.CatalogID.V != "" {
+		out.CatalogID, err = strconv.Atoi(item.CatalogID.V.String())
+		if err != nil {
+			return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft catalog has an unexpected shape"}
+		}
 	}
 	return out, nil
 }
