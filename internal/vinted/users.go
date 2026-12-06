@@ -344,10 +344,19 @@ func (r rawCatalog) category() Category {
 // whose ids are the catalog[] search filter). A top-level category in an
 // unknown shape is kept whole in its entry's Unparsed.
 func (c *Client) Categories(ctx context.Context) ([]Category, error) {
+	return c.categories(ctx, false)
+}
+
+// UploadCategories reads the catalog using the active account's session.
+func (c *Client) UploadCategories(ctx context.Context) ([]Category, error) {
+	return c.categories(ctx, true)
+}
+
+func (c *Client) categories(ctx context.Context, auth bool) ([]Category, error) {
 	var out struct {
 		Catalogs []lenient[rawCatalog] `json:"catalogs"`
 	}
-	if err := c.getJSON(ctx, "/api/v2/item_upload/catalogs", nil, false, &out); err != nil {
+	if err := c.getJSON(ctx, "/api/v2/item_upload/catalogs", nil, auth, &out); err != nil {
 		return nil, err
 	}
 	cats := make([]Category, 0, len(out.Catalogs))

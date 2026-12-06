@@ -533,7 +533,7 @@ func pickOption(opts []vinted.AttributeOption, value, what string) (int, error) 
 // uploadCategory resolves --category to a leaf of the upload category tree:
 // a numeric id, or a name that matches exactly one leaf (case-insensitive).
 func (a *App) uploadCategory(ctx context.Context, ref string) (int, error) {
-	cats, err := a.Client.Categories(ctx)
+	cats, err := a.Client.UploadCategories(ctx)
 	if err != nil {
 		return 0, err
 	}
