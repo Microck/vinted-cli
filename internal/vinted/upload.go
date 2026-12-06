@@ -75,6 +75,19 @@ type PackageSize struct {
 	Unparsed map[string]json.RawMessage `json:"unparsed,omitempty"`
 }
 
+// ItemModel is a known model selected in the upload form.
+type ItemModel struct {
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	HasChildren bool              `json:"has_children"`
+	Metadata    ItemModelMetadata `json:"metadata"`
+}
+
+// ItemModelMetadata identifies the model's collection.
+type ItemModelMetadata struct {
+	CollectionID int `json:"collection_id"`
+}
+
 // ItemInput is everything the upload form submits for a new Item.
 type ItemInput struct {
 	Title         string
@@ -84,6 +97,7 @@ type ItemInput struct {
 	CatalogID     int
 	BrandID       int
 	Brand         string
+	Model         *ItemModel
 	ColorIDs      []int
 	PackageSizeID int
 	Attributes    []AttributeValue
@@ -347,7 +361,7 @@ func itemForm(in ItemInput, tempUUID string, photos []map[string]any) map[string
 	if colors == nil {
 		colors = []int{}
 	}
-	return map[string]any{
+	form := map[string]any{
 		"id":                     nil,
 		"currency":               in.Currency,
 		"temp_uuid":              tempUUID,
@@ -369,6 +383,10 @@ func itemForm(in ItemInput, tempUUID string, photos []map[string]any) map[string
 		"manufacturer":           nil,
 		"manufacturer_labelling": nil,
 	}
+	if in.Model != nil {
+		form["model"] = in.Model
+	}
+	return form
 }
 
 func nullInt(v int) any {
