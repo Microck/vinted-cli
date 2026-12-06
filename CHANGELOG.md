@@ -2,12 +2,6 @@
 
 Notable changes are grouped by the release in which they first shipped.
 
-## 0.3.0 - Unreleased
-
-Proposed next minor version; its contents depend on changes accepted before
-release. The released CLI version is set by its Git tag. See
-[ROADMAP.md](ROADMAP.md) for proposed work.
-
 ## 0.2.4 - 2026-10-24
 
 ### Fixed
