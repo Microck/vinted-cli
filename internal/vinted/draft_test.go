@@ -52,6 +52,26 @@ func TestDraftResolvesFlightReferences(t *testing.T) {
 	}
 }
 
+func TestDraftRejectsMalformedNumbers(t *testing.T) {
+	for _, tc := range []struct{ field, raw, message string }{
+		{"price", `"PRIVATE"`, "draft price has an unexpected shape"},
+		{"catalogId", `{"private":true}`, "draft catalog has an unexpected shape"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			f, c := newFake(t)
+			loggedIn(c)
+			f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
+				item := fmt.Sprintf(`{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":true,%q:%s}}}`, tc.field, tc.raw)
+				_, _ = w.Write(rscPageOf(t, item))
+			}
+			_, err := c.Draft(context.Background(), 123)
+			if kindOf(err) != KindAPIChanged || err.Error() != tc.message {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestDraftRedactsResponseErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, guidance string

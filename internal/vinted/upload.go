@@ -711,11 +711,18 @@ func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
 		ID: id, Title: item.Title.V, Description: item.Description.V, Currency: item.Currency.V,
 		ModelName: item.Model.V.Name,
 	}
+	// The edit form uses empty strings for fields that have not been filled in.
+	if len(item.Price.Raw) > 0 && string(item.Price.Raw) != `""` {
+		return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft price has an unexpected shape"}
+	}
 	if item.Price.V != "" {
 		out.Price, err = item.Price.V.Float64()
 		if err != nil {
 			return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft price has an unexpected shape"}
 		}
+	}
+	if len(item.CatalogID.Raw) > 0 && string(item.CatalogID.Raw) != `""` {
+		return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft catalog has an unexpected shape"}
 	}
 	if item.CatalogID.V != "" {
 		out.CatalogID, err = strconv.Atoi(item.CatalogID.V.String())

@@ -145,8 +145,6 @@ func (p *rscPage) resolve(v any, depth int) any {
 		return nil
 	}
 	switch t := v.(type) {
-	case rscText:
-		return string(t)
 	case string:
 		if !strings.HasPrefix(t, "$") {
 			return t
@@ -155,7 +153,7 @@ func (p *rscPage) resolve(v any, depth int) any {
 			return nil
 		}
 		if strings.HasPrefix(t, "$$") {
-			return t[1:]
+			return rscText(t[1:])
 		}
 		m := rscRefRe.FindStringSubmatch(t)
 		if m == nil {
