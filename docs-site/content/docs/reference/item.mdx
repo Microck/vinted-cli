@@ -28,7 +28,9 @@ Publish a new item as the active profile, or save it as a draft with
 category, by name or id, before anything is uploaded. Attributes the category
 requires (condition, usually size) must be given. Publishing (not --draft)
 also needs --brand and --color for most categories; Vinted names any missing
-field in its error (exit 2).
+field in its error (exit 2). For a known model, pass both --model-id and
+--model-name as offered by Vinted. These values are not validated against
+the model catalog by this command.
 
 ```bash
 vinted item create --title "Levi's 501" --description "Worn twice" --price 25 --category 1840 --condition "Very good" --size "W32" --brand "Levi's" --color Blue --image front.jpg --image back.jpg
@@ -46,6 +48,8 @@ vinted item create --title "Lego 42083" --description "Complete" --price 120 --c
 | `--description` | string | - | item description |
 | `--draft` | bool | `false` | save as a draft instead of publishing |
 | `--image` | stringArray | `[]` | image file to upload (repeatable, at least one) |
+| `--model-id` | int | `0` | known model collection id |
+| `--model-name` | string | - | known model name as offered by Vinted |
 | `--package-size` | string | - | shipping size: small, medium, large or id (default: smallest offered) |
 | `--price` | float64 | `0` | price, in the account's currency |
 | `--size` | string | - | size: name or id, for categories that have sizes |
