@@ -20,10 +20,32 @@ import (
 func (a *App) ownItemCmds() []*cobra.Command {
 	return []*cobra.Command{
 		a.itemCreateCmd(),
+		a.itemDraftCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
 		a.itemHideCmd("hide", "Hide one of your items from the catalog and your profile", true),
 		a.itemHideCmd("unhide", "Show a hidden item again", false),
+	}
+}
+
+func (a *App) itemDraftCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "draft ID", Short: "Read one of your unpublished drafts", Args: cobra.ExactArgs(1),
+		Long: "Read a draft owned by the active profile using its numeric ID. The output excludes sensitive fields such as IMEI.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || id <= 0 {
+				return output.Usagef("draft id must be positive")
+			}
+			draft, err := a.Client.Draft(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			return a.Printer.Print(draft)
+		},
 	}
 }
 
@@ -132,6 +154,8 @@ discarded instead. Asks for confirmation unless --yes is given.`,
 type itemFormFlags struct {
 	title, description, category, condition, size, brand, packageSize, currency string
 	price                                                                       float64
+	modelID                                                                     int
+	modelName                                                                   string
 	colors, images, attrs                                                       []string
 }
 
@@ -152,6 +176,8 @@ func (f *itemFormFlags) bind(cmd *cobra.Command, create bool) {
 	fl.StringVar(&f.packageSize, "package-size", "", "shipping size: small, medium, large or id (default: smallest offered)")
 	fl.StringArrayVar(&f.attrs, "attr", nil, "other category attribute code=value, value as name or id (repeatable)")
 	if create {
+		fl.IntVar(&f.modelID, "model-id", 0, "known model collection id")
+		fl.StringVar(&f.modelName, "model-name", "", "known model name as offered by Vinted")
 		fl.StringArrayVar(&f.images, "image", nil, "image file to upload (repeatable, at least one)")
 		fl.StringVar(&f.currency, "currency", "", "currency code (default: the account's)")
 	} else {
@@ -177,7 +203,9 @@ func (a *App) itemCreateCmd() *cobra.Command {
 category, by name or id, before anything is uploaded. Attributes the category
 requires (condition, usually size) must be given. Publishing (not --draft)
 also needs --brand and --color for most categories; Vinted names any missing
-field in its error (exit 2).
+field in its error (exit 2). For a known model, pass both --model-id and
+--model-name as offered by Vinted. These values are not validated against
+the model catalog by this command.
 
 Examples:
   vinted item create --title "Levi's 501" --description "Worn twice" --price 25 --category 1840 --condition "Very good" --size "W32" --brand "Levi's" --color Blue --image front.jpg --image back.jpg
@@ -212,6 +240,17 @@ Examples:
 			if f.price <= 0 {
 				return output.Usagef("--price must be positive")
 			}
+			var model *vinted.ItemModel
+			if cmd.Flags().Changed("model-id") || cmd.Flags().Changed("model-name") {
+				name := strings.TrimSpace(f.modelName)
+				if f.modelID <= 0 || name == "" {
+					return output.Usagef("provide both --model-id and --model-name, with a positive id and a nonblank name")
+				}
+				model = &vinted.ItemModel{
+					Name: name, Type: "known",
+					Metadata: vinted.ItemModelMetadata{CollectionID: f.modelID},
+				}
+			}
 			files, err := loadItemImages(f.images)
 			if err != nil {
 				return err
@@ -237,7 +276,7 @@ Examples:
 			l, err := a.Client.CreateItem(ctx, vinted.ItemInput{
 				Title: f.title, Description: f.description, Price: f.price, Currency: currency,
 				CatalogID: catalogID, BrandID: form.brandID, Brand: form.brand, ColorIDs: form.colors,
-				PackageSizeID: form.packageSize, Attributes: form.attrs, Photos: files,
+				PackageSizeID: form.packageSize, Attributes: form.attrs, Photos: files, Model: model,
 			}, draft)
 			if err != nil {
 				return err

@@ -374,6 +374,50 @@ func TestItemCreateUploadsPhotosAndPublishes(t *testing.T) {
 	}
 }
 
+func TestItemCreateModelPayload(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	h.must("", createArgs(testImage(t), "--model-id", "5384", "--model-name", "Nokia 9300")...)
+	calls := lf.callsTo(http.MethodPost, "/api/v2/item_upload/items")
+	if len(calls) != 1 {
+		t.Fatalf("publish calls=%d", len(calls))
+	}
+	var body struct {
+		Item struct {
+			Model struct {
+				Name     string `json:"name"`
+				Type     string `json:"type"`
+				Metadata struct {
+					CollectionID int `json:"collection_id"`
+				} `json:"metadata"`
+			} `json:"model"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(calls[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Item.Model.Name != "Nokia 9300" || body.Item.Model.Type != "known" || body.Item.Model.Metadata.CollectionID != 5384 {
+		t.Fatalf("model=%+v", body.Item.Model)
+	}
+}
+
+func TestItemCreateModelRequiresBothFields(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	image := testImage(t)
+	for _, flags := range [][]string{
+		{"--model-id", "5384"},
+		{"--model-id", "0"},
+		{"--model-name", " "},
+	} {
+		r := h.run("", createArgs(image, flags...)...)
+		if r.code != 2 || !strings.Contains(r.stderr, "provide both --model-id and --model-name") {
+			t.Fatalf("flags %q: exit=%d stderr=%s", flags, r.code, r.stderr)
+		}
+	}
+	if len(lf.callsTo(http.MethodPost, "/api/v2/photos")) != 0 {
+		t.Fatal("uploaded before validating model")
+	}
+}
+
 func TestItemCreateDraft(t *testing.T) {
 	h, lf := newSellerHarness(t)
 	out := decode[uploadedOut](t, h.must("", createArgs(testImage(t), "--draft", "--package-size", "medium")...).stdout)

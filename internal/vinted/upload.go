@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -75,6 +76,19 @@ type PackageSize struct {
 	Unparsed map[string]json.RawMessage `json:"unparsed,omitempty"`
 }
 
+// ItemModel is a known model selected in the upload form.
+type ItemModel struct {
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	HasChildren bool              `json:"has_children"`
+	Metadata    ItemModelMetadata `json:"metadata"`
+}
+
+// ItemModelMetadata identifies the model's collection.
+type ItemModelMetadata struct {
+	CollectionID int `json:"collection_id"`
+}
+
 // ItemInput is everything the upload form submits for a new Item.
 type ItemInput struct {
 	Title         string
@@ -84,6 +98,7 @@ type ItemInput struct {
 	CatalogID     int
 	BrandID       int
 	Brand         string
+	Model         *ItemModel
 	ColorIDs      []int
 	PackageSizeID int
 	Attributes    []AttributeValue
@@ -347,7 +362,7 @@ func itemForm(in ItemInput, tempUUID string, photos []map[string]any) map[string
 	if colors == nil {
 		colors = []int{}
 	}
-	return map[string]any{
+	form := map[string]any{
 		"id":                     nil,
 		"currency":               in.Currency,
 		"temp_uuid":              tempUUID,
@@ -369,6 +384,10 @@ func itemForm(in ItemInput, tempUUID string, photos []map[string]any) map[string
 		"manufacturer":           nil,
 		"manufacturer_labelling": nil,
 	}
+	if in.Model != nil {
+		form["model"] = in.Model
+	}
+	return form
 }
 
 func nullInt(v int) any {
@@ -638,6 +657,98 @@ func (c *Client) DeleteItem(ctx context.Context, id int64) error {
 	}
 	_, err := c.do(ctx, request{method: http.MethodPost, path: "/api/v2/items/" + strconv.FormatInt(id, 10) + "/delete", auth: true, csrf: true}, nil)
 	return notFoundAs(err, "item %d is not one of your items", id)
+}
+
+// DraftInfo contains only the non-sensitive fields exposed by draft inspection.
+type DraftInfo struct {
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	Description string  `json:"description"`
+	Currency    string  `json:"currency"`
+	Price       float64 `json:"price"`
+	CatalogID   int     `json:"catalog_id"`
+	ModelName   string  `json:"model_name,omitempty"`
+}
+
+// Draft reads an authenticated edit page, refusing non-drafts and unknown shapes.
+func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
+	var out DraftInfo
+	if id <= 0 {
+		return out, Usage("draft id must be positive")
+	}
+	path := "/items/" + strconv.FormatInt(id, 10) + "/edit"
+	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, html: true, auth: true}, nil)
+	if err != nil {
+		// HTTP errors from the edit page can contain private fields. Keep
+		// fixed auth and block guidance while omitting page error bodies.
+		var ve *Error
+		if raw != nil && errors.As(err, &ve) {
+			if ve.Kind == KindAuth || ve.Kind == KindBlocked {
+				clean := *ve
+				clean.Body = ""
+				return out, &clean
+			}
+			err = c.statusError(ve.Endpoint, ve.Status, nil)
+		}
+		return out, err
+	}
+	page := parseRSC(raw)
+	if page == nil {
+		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+	}
+	holder := page.find(func(m map[string]any) bool { _, ok := m["initialItemUploadData"]; return ok })
+	if holder == nil {
+		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+	}
+	var data struct {
+		Item struct {
+			ID          json.Number          `json:"id"`
+			IsDraft     *bool                `json:"isDraft"`
+			Title       lenient[string]      `json:"title"`
+			Description lenient[string]      `json:"description"`
+			Currency    lenient[string]      `json:"currency"`
+			Price       lenient[json.Number] `json:"price"`
+			CatalogID   lenient[json.Number] `json:"catalogId"`
+			Model       lenient[struct {
+				Name string `json:"name"`
+			}] `json:"model"`
+		} `json:"itemEditModel"`
+	}
+	if err := page.decode(holder["initialItemUploadData"], &data); err != nil {
+		return out, &Error{Kind: KindAPIChanged, Msg: "draft data has an unexpected shape"}
+	}
+	item := data.Item
+	itemID, err := item.ID.Int64()
+	if err != nil || item.IsDraft == nil {
+		return out, &Error{Kind: KindAPIChanged, Msg: "draft identity has an unexpected shape"}
+	}
+	if itemID != id || !*item.IsDraft {
+		return out, NotFound("draft %d was not found", id)
+	}
+	out = DraftInfo{
+		ID: id, Title: item.Title.V, Description: item.Description.V, Currency: item.Currency.V,
+		ModelName: item.Model.V.Name,
+	}
+	// The edit form uses empty strings for fields that have not been filled in.
+	if len(item.Price.Raw) > 0 && string(item.Price.Raw) != `""` {
+		return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft price has an unexpected shape"}
+	}
+	if item.Price.V != "" {
+		out.Price, err = item.Price.V.Float64()
+		if err != nil {
+			return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft price has an unexpected shape"}
+		}
+	}
+	if len(item.CatalogID.Raw) > 0 && string(item.CatalogID.Raw) != `""` {
+		return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft catalog has an unexpected shape"}
+	}
+	if item.CatalogID.V != "" {
+		out.CatalogID, err = strconv.Atoi(item.CatalogID.V.String())
+		if err != nil {
+			return DraftInfo{}, &Error{Kind: KindAPIChanged, Msg: "draft catalog has an unexpected shape"}
+		}
+	}
+	return out, nil
 }
 
 // DeleteDraft discards one of the account's unpublished drafts.

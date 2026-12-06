@@ -23,8 +23,16 @@ import (
 
 var nextFPushRe = regexp.MustCompile(`self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)`)
 
+type rscRow struct {
+	payload []byte
+	text    bool
+}
+
+// A text row is literal: a leading dollar sign does not introduce a reference.
+type rscText string
+
 type rscPage struct {
-	rows map[string]json.RawMessage
+	rows map[string]rscRow
 	// cache holds rows already decoded into generic values.
 	cache map[string]any
 }
@@ -55,11 +63,9 @@ func rscStream(page []byte) []byte {
 	return stream.Bytes()
 }
 
-// splitRSCRows splits a flight stream into its JSON rows, keyed by hex id.
-// Text rows and non-JSON rows are skipped; nothing on the pages Vinted
-// renders needs them.
-func splitRSCRows(b []byte) map[string]json.RawMessage {
-	rows := map[string]json.RawMessage{}
+// splitRSCRows indexes JSON and length-prefixed text rows by hex id.
+func splitRSCRows(b []byte) map[string]rscRow {
+	rows := map[string]rscRow{}
 	for len(b) > 0 {
 		colon := bytes.IndexByte(b, ':')
 		// Hint rows (":HL[...]") have an empty id; skip past them like any row.
@@ -73,11 +79,13 @@ func splitRSCRows(b []byte) map[string]json.RawMessage {
 			if comma < 0 {
 				break
 			}
-			n, err := strconv.ParseInt(string(b[1:comma]), 16, 64)
-			if err != nil || int(n) > len(b)-comma-1 {
+			n, err := strconv.ParseUint(string(b[1:comma]), 16, 64)
+			if err != nil || n > uint64(len(b)-comma-1) {
 				break
 			}
-			b = b[comma+1+int(n):]
+			end := comma + 1 + int(n)
+			rows[id] = rscRow{payload: b[comma+1 : end], text: true}
+			b = b[end:]
 			continue
 		}
 		nl := bytes.IndexByte(b, '\n')
@@ -96,7 +104,7 @@ func splitRSCRows(b []byte) map[string]json.RawMessage {
 			line = line[i:]
 		}
 		if json.Valid(line) {
-			rows[id] = json.RawMessage(line)
+			rows[id] = rscRow{payload: line}
 		}
 	}
 	return rows
@@ -109,12 +117,17 @@ func (p *rscPage) row(id string) (any, bool) {
 	if v, ok := p.cache[id]; ok {
 		return v, true
 	}
-	raw, ok := p.rows[id]
+	row, ok := p.rows[id]
 	if !ok {
 		return nil, false
 	}
+	if row.text {
+		v := rscText(row.payload)
+		p.cache[id] = v
+		return v, true
+	}
 	var v any
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(row.payload))
 	dec.UseNumber()
 	if dec.Decode(&v) != nil {
 		return nil, false
@@ -140,7 +153,7 @@ func (p *rscPage) resolve(v any, depth int) any {
 			return nil
 		}
 		if strings.HasPrefix(t, "$$") {
-			return t[1:]
+			return rscText(t[1:])
 		}
 		m := rscRefRe.FindStringSubmatch(t)
 		if m == nil {
@@ -202,8 +215,10 @@ func childOf(v any, key string) any {
 // accepts, unresolved (resolve it before decoding).
 func (p *rscPage) find(match func(map[string]any) bool) map[string]any {
 	ids := make([]string, 0, len(p.rows))
-	for id := range p.rows {
-		ids = append(ids, id)
+	for id, row := range p.rows {
+		if !row.text {
+			ids = append(ids, id)
+		}
 	}
 	sortHexIDs(ids)
 	for _, id := range ids {
