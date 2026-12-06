@@ -428,16 +428,28 @@ func (v categoriesView) Pretty(w io.Writer, color bool) {
 
 func (a *App) categoryCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "category", Short: "Browse Vinted's category tree"}
-	cmd.AddCommand(&cobra.Command{
+	var authenticated bool
+	list := &cobra.Command{
 		Use: "list", Short: "List categories and subcategories with their ids", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cats, err := a.Client.Categories(cmd.Context())
+			var cats []vinted.Category
+			var err error
+			if authenticated {
+				if err = a.requireSession(); err != nil {
+					return err
+				}
+				cats, err = a.Client.UploadCategories(cmd.Context())
+			} else {
+				cats, err = a.Client.Categories(cmd.Context())
+			}
 			if err != nil {
 				return err
 			}
 			return a.Printer.Print(categoriesView(cats))
 		},
-	})
+	}
+	list.Flags().BoolVar(&authenticated, "authenticated", false, "use the active profile to read the upload catalog")
+	cmd.AddCommand(list)
 	return cmd
 }
 
