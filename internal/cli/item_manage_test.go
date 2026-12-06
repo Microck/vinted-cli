@@ -402,9 +402,16 @@ func TestItemCreateModelPayload(t *testing.T) {
 
 func TestItemCreateModelRequiresBothFields(t *testing.T) {
 	h, lf := newSellerHarness(t)
-	r := h.run("", createArgs(testImage(t), "--model-id", "5384")...)
-	if r.code != 2 || !strings.Contains(r.stderr, "provide both --model-id and --model-name") {
-		t.Fatalf("exit=%d stderr=%s", r.code, r.stderr)
+	image := testImage(t)
+	for _, flags := range [][]string{
+		{"--model-id", "5384"},
+		{"--model-id", "0"},
+		{"--model-name", " "},
+	} {
+		r := h.run("", createArgs(image, flags...)...)
+		if r.code != 2 || !strings.Contains(r.stderr, "provide both --model-id and --model-name") {
+			t.Fatalf("flags %q: exit=%d stderr=%s", flags, r.code, r.stderr)
+		}
 	}
 	if len(lf.callsTo(http.MethodPost, "/api/v2/photos")) != 0 {
 		t.Fatal("uploaded before validating model")

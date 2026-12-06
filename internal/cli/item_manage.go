@@ -218,14 +218,14 @@ Examples:
 			if f.price <= 0 {
 				return output.Usagef("--price must be positive")
 			}
-			f.modelName = strings.TrimSpace(f.modelName)
-			if (f.modelID > 0) != (f.modelName != "") || f.modelID < 0 {
-				return output.Usagef("provide both --model-id and --model-name")
-			}
 			var model *vinted.ItemModel
-			if f.modelID > 0 {
+			if cmd.Flags().Changed("model-id") || cmd.Flags().Changed("model-name") {
+				name := strings.TrimSpace(f.modelName)
+				if f.modelID <= 0 || name == "" {
+					return output.Usagef("provide both --model-id and --model-name, with a positive id and a nonblank name")
+				}
 				model = &vinted.ItemModel{
-					Name: f.modelName, Type: "known", HasChildren: false,
+					Name: name, Type: "known",
 					Metadata: vinted.ItemModelMetadata{CollectionID: f.modelID},
 				}
 			}
