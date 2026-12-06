@@ -28,8 +28,8 @@ func TestSplitExamplesLiftsTheExampleBlock(t *testing.T) {
 }
 
 func TestMdxProseFormatsURLsOutsideInlineCode(t *testing.T) {
-	got := mdxProse("Visit www.vinted.fr, or (https://www.vinted.fr/items/123). Keep `www.example.com`.")
-	want := "Visit `www.vinted.fr`, or (`https://www.vinted.fr/items/123`). Keep `www.example.com`."
+	got := mdxProse("Visit www.vinted.fr, or (https://www.vinted.fr/items/123). Keep ``www.example.com`` and `www.example.org`.")
+	want := "Visit `www.vinted.fr`, or (`https://www.vinted.fr/items/123`). Keep ``www.example.com`` and `www.example.org`."
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
