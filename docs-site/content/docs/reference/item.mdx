@@ -72,6 +72,16 @@ discarded instead. Asks for confirmation unless --yes is given.
 | `--draft` | bool | `false` | ITEM is a draft id |
 | `--yes` | bool | `false` | do not prompt |
 
+## `vinted item draft`
+
+Read one of your unpublished drafts
+
+```bash
+vinted item draft ID
+```
+
+Read a draft owned by the active profile using its numeric ID. The output excludes sensitive fields such as IMEI.
+
 ## `vinted item edit`
 
 Change title, description, price, attributes or images on your item
