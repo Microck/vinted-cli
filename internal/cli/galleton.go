@@ -662,14 +662,6 @@ func (a *App) managedLogin(ctx context.Context, export vinted.CookieExport, doma
 	a.Client.Account = a.Account
 	me, err := a.Client.Me(ctx)
 	if err != nil {
-		// A failed first managed request can return only the terminal summary;
-		// obtain the saved fixed classification before deleting this session.
-		var ve *vinted.Error
-		if errors.As(err, &ve) && ve.Kind == vinted.KindAPIChanged {
-			if meta, statusErr := c.Status(ctx, id); statusErr == nil && meta.Error != nil && meta.Error.Code == "protocol_error" {
-				ve.Msg += " [diagnostic: " + galleton.ProtocolDiagnostic(meta.Error.Message) + "]"
-			}
-		}
 		forget(id, "rejected")
 		return err
 	}

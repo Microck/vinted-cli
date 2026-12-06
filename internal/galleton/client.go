@@ -38,7 +38,7 @@ type Error struct {
 }
 
 // protocolDiagnostic never returns untrusted upstream text.
-func ProtocolDiagnostic(message string) string {
+func protocolDiagnostic(message string) string {
 	switch message {
 	case "The provider returned an invalid or unsupported cookie rotation.":
 		return "invalid_cookie_rotation"
@@ -139,7 +139,7 @@ func safeError(ctx context.Context, err error) error {
 	if errors.As(err, &e) {
 		out := &Error{Status: e.Status, Code: e.Code}
 		if e.Code == "protocol_error" {
-			out.Diagnostic = ProtocolDiagnostic(e.Message)
+			out.Diagnostic = protocolDiagnostic(e.Message)
 		}
 		if t, perr := time.Parse(time.RFC3339Nano, e.RetryAt); perr == nil {
 			out.RetryAt = t
@@ -157,18 +157,21 @@ func (c *Client) Close() {
 }
 func (c *Client) Connect(ctx context.Context, id string, in Credentials) (Metadata, error) {
 	out, err := c.sdk.Connect(ctx, id, in)
-	if err != nil {
-		var apiErr *sdk.Error
-		if errors.As(err, &apiErr) && apiErr.Code == "protocol_error" {
-			// Connect can return a terminal summary after the refresh already
-			// stored a more specific fixed error in session metadata. Status is
-			// local to the daemon and does not retry the provider request.
-			if meta, statusErr := c.sdk.Status(ctx, id); statusErr == nil && meta.Error != nil && meta.Error.Code == "protocol_error" {
-				return out, safeError(ctx, meta.Error)
-			}
-		}
+	return out, c.sessionError(ctx, id, err)
+}
+
+// A terminal error can be less specific than the stored session diagnostics.
+// Query the local daemon without repeating the provider request.
+func (c *Client) sessionError(ctx context.Context, id string, err error) error {
+	safe := safeError(ctx, err)
+	protocol, ok := safe.(*Error)
+	if !ok || protocol.Code != "protocol_error" || protocol.Diagnostic != "unknown" {
+		return safe
 	}
-	return out, safeError(ctx, err)
+	if meta, statusErr := c.sdk.Status(ctx, id); statusErr == nil && meta.Error != nil && meta.Error.Code == "protocol_error" {
+		protocol.Diagnostic = protocolDiagnostic(meta.Error.Message)
+	}
+	return protocol
 }
 func (c *Client) Status(ctx context.Context, id string) (Metadata, error) {
 	out, err := c.sdk.Status(ctx, id)
@@ -190,7 +193,7 @@ func (c *Client) List(ctx context.Context) ([]Metadata, error) {
 // never replayed, here or in the daemon.
 func (c *Client) Request(ctx context.Context, id, method, rawURL string, headers map[string]string, body []byte) (Response, error) {
 	out, err := c.sdk.Request(ctx, id, method, rawURL, headers, body)
-	return out, safeError(ctx, err)
+	return out, c.sessionError(ctx, id, err)
 }
 
 // Pause stops managed requests and renewals of a provider for d (clamped to

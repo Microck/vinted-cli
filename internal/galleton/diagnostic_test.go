@@ -43,7 +43,7 @@ func TestConnectReadsStoredProtocolClassification(t *testing.T) {
 	}
 	_, err = c.Connect(context.Background(), "test", Credentials{Provider: "vinted"})
 	got, ok := err.(*Error)
-	if !ok || got.Diagnostic != "missing_set_cookie" {
+	if !ok || got.Status != http.StatusBadGateway || got.Diagnostic != "missing_set_cookie" {
 		t.Fatalf("unexpected result: %#v", err)
 	}
 	if strings.Join(calls, ",") != "PUT,GET" {
