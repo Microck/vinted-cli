@@ -1,0 +1,66 @@
+package vinted
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestDraftRedactsPrivateFields(t *testing.T) {
+	f, c := newFake(t)
+	loggedIn(c)
+	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(rscPageOf(t, `{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":true,"title":"Nokia","imei":"SECRET","model":{"name":"Nokia 9300"}}}}`))
+	}
+	d, err := c.Draft(context.Background(), 123)
+	if err != nil || d.Title != "Nokia" || d.ModelName != "Nokia 9300" {
+		t.Fatalf("draft=%+v err=%v", d, err)
+	}
+	b, _ := json.Marshal(d)
+	if strings.Contains(string(b), "SECRET") || strings.Contains(string(b), "imei") {
+		t.Fatal("private field exposed")
+	}
+}
+
+func TestDraftRejectsNonDraft(t *testing.T) {
+	f, c := newFake(t)
+	loggedIn(c)
+	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(rscPageOf(t, `{"initialItemUploadData":{"itemEditModel":{"id":123,"isDraft":false}}}`))
+	}
+	if _, err := c.Draft(context.Background(), 123); kindOf(err) != KindNotFound {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestDraftResolvesFlightReferences(t *testing.T) {
+	f, c := newFake(t)
+	loggedIn(c)
+	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
+		stream := "0:{\"initialItemUploadData\":\"$1\"}\n1:{\"itemEditModel\":{\"id\":123,\"isDraft\":true,\"title\":\"Referenced\"}}\n"
+		encoded, _ := json.Marshal(stream)
+		_, _ = w.Write([]byte(`<script>self.__next_f.push([1,` + string(encoded) + `])</script>`))
+	}
+	d, err := c.Draft(context.Background(), 123)
+	if err != nil || d.Title != "Referenced" {
+		t.Fatalf("draft=%+v err=%v", d, err)
+	}
+}
+
+func TestDraftErrorDoesNotExposePrivateResponse(t *testing.T) {
+	f, c := newFake(t)
+	loggedIn(c)
+	f.override["GET /items/123/edit"] = func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"IMEI-SECRET"}`))
+	}
+	_, err := c.Draft(context.Background(), 123)
+	if err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("err=%v", err)
+	}
+	if e, ok := err.(*Error); ok && strings.Contains(e.Body, "SECRET") {
+		t.Fatal("private body retained")
+	}
+}

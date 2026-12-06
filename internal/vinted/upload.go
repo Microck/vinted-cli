@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -638,6 +639,77 @@ func (c *Client) DeleteItem(ctx context.Context, id int64) error {
 	}
 	_, err := c.do(ctx, request{method: http.MethodPost, path: "/api/v2/items/" + strconv.FormatInt(id, 10) + "/delete", auth: true, csrf: true}, nil)
 	return notFoundAs(err, "item %d is not one of your items", id)
+}
+
+// DraftInfo contains only the non-sensitive fields exposed by draft inspection.
+type DraftInfo struct {
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	Description string  `json:"description"`
+	Currency    string  `json:"currency"`
+	Price       float64 `json:"price"`
+	CatalogID   int     `json:"catalog_id"`
+	ModelName   string  `json:"model_name,omitempty"`
+}
+
+// Draft reads an authenticated edit page, refusing non-drafts and unknown shapes.
+func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
+	var out DraftInfo
+	if id <= 0 {
+		return out, Usage("draft id must be positive")
+	}
+	path := "/items/" + strconv.FormatInt(id, 10) + "/edit"
+	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, html: true, auth: true}, nil)
+	if err != nil {
+		// An authenticated edit page can contain private fields such as IMEI.
+		// Never retain its response body in a diagnostic error.
+		var ve *Error
+		if errors.As(err, &ve) {
+			ve.Body = ""
+			if ve.Status != 0 {
+				ve.Msg = fmt.Sprintf("cannot read draft (HTTP %d)", ve.Status)
+			}
+		}
+		return out, err
+	}
+	page := parseRSC(raw)
+	if page == nil {
+		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+	}
+	holder := page.find(func(m map[string]any) bool { _, ok := m["initialItemUploadData"]; return ok })
+	if holder == nil {
+		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+	}
+	data, ok := page.resolve(holder["initialItemUploadData"], 0).(map[string]any)
+	if !ok {
+		return out, &Error{Kind: KindAPIChanged, Msg: "draft data has an unexpected shape"}
+	}
+	item, ok := data["itemEditModel"].(map[string]any)
+	if !ok {
+		return out, &Error{Kind: KindAPIChanged, Msg: "draft item has an unexpected shape"}
+	}
+	isDraft, ok := item["isDraft"].(bool)
+	if !ok || item["id"] == nil {
+		return out, &Error{Kind: KindAPIChanged, Msg: "draft identity has an unexpected shape"}
+	}
+	if fmt.Sprint(item["id"]) != strconv.FormatInt(id, 10) || !isDraft {
+		return out, NotFound("draft %d was not found", id)
+	}
+	out.ID = id
+	out.Title, _ = item["title"].(string)
+	out.Description, _ = item["description"].(string)
+	out.Currency, _ = item["currency"].(string)
+	if n, ok := item["price"].(json.Number); ok {
+		out.Price, _ = n.Float64()
+	}
+	if n, ok := item["catalogId"].(json.Number); ok {
+		i, _ := n.Int64()
+		out.CatalogID = int(i)
+	}
+	if m, ok := item["model"].(map[string]any); ok {
+		out.ModelName, _ = m["name"].(string)
+	}
+	return out, nil
 }
 
 // DeleteDraft discards one of the account's unpublished drafts.

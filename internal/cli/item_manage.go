@@ -20,10 +20,32 @@ import (
 func (a *App) ownItemCmds() []*cobra.Command {
 	return []*cobra.Command{
 		a.itemCreateCmd(),
+		a.itemDraftCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
 		a.itemHideCmd("hide", "Hide one of your items from the catalog and your profile", true),
 		a.itemHideCmd("unhide", "Show a hidden item again", false),
+	}
+}
+
+func (a *App) itemDraftCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "draft ID", Short: "Read one of your unpublished drafts", Args: cobra.ExactArgs(1),
+		Long: "Read a draft owned by the active profile using its numeric ID. The output excludes sensitive fields such as IMEI.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || id <= 0 {
+				return output.Usagef("draft id must be positive")
+			}
+			draft, err := a.Client.Draft(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			return a.Printer.Print(draft)
+		},
 	}
 }
 
