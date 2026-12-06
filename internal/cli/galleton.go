@@ -215,6 +215,9 @@ func managedError(err error) error {
 	case apiErr.Code == "protocol_error":
 		e.Kind = vinted.KindAPIChanged
 		e.Msg = fmt.Sprintf("the session engine returned HTTP %d (protocol_error): the renewal response did not match its adapter; this is not a confirmed rejected login. Inspect the engine and its adapter before reconnecting", apiErr.Status)
+		if apiErr.Diagnostic != "" {
+			e.Msg += " [diagnostic: " + apiErr.Diagnostic + "]"
+		}
 		e.Suggest = []string{"vinted auth service status", "vinted auth status --check"}
 	case apiErr.Status == http.StatusNotFound:
 		e.Kind = vinted.KindGeneric
@@ -659,6 +662,14 @@ func (a *App) managedLogin(ctx context.Context, export vinted.CookieExport, doma
 	a.Client.Account = a.Account
 	me, err := a.Client.Me(ctx)
 	if err != nil {
+		// A failed first managed request can return only the terminal summary;
+		// obtain the saved fixed classification before deleting this session.
+		var ve *vinted.Error
+		if errors.As(err, &ve) && ve.Kind == vinted.KindAPIChanged {
+			if meta, statusErr := c.Status(ctx, id); statusErr == nil && meta.Error != nil && meta.Error.Code == "protocol_error" {
+				ve.Msg += " [diagnostic: " + galleton.ProtocolDiagnostic(meta.Error.Message) + "]"
+			}
+		}
 		forget(id, "rejected")
 		return err
 	}
