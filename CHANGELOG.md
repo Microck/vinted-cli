@@ -1,6 +1,13 @@
 # Changelog
 
-Notable changes are grouped by the release in which they first shipped.
+Notable changes are grouped by the release in which they first shipped;
+upcoming changes appear under Unreleased.
+
+## Unreleased
+
+<!-- Add changes below this heading before a release. When releasing, move the
+     changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
+     release, and keep `## Unreleased` above it for future changes. -->
 
 ## 0.3.0 - 2026-12-07
 
