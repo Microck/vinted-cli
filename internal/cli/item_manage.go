@@ -213,7 +213,7 @@ type itemFormFlags struct {
 	price                                                                       float64
 	modelID                                                                     int
 	modelName                                                                   string
-	colors, images, attrs                                                       []string
+	colors, images, appendImages, attrs                                         []string
 }
 
 func (f *itemFormFlags) bind(cmd *cobra.Command, create bool) {
@@ -239,6 +239,7 @@ func (f *itemFormFlags) bind(cmd *cobra.Command, create bool) {
 		fl.StringVar(&f.currency, "currency", "", "currency code (default: the account's)")
 	} else {
 		fl.StringArrayVar(&f.images, "image", nil, "replacement image files (repeatable); replaces every photo")
+		fl.StringArrayVar(&f.appendImages, "append-image", nil, "image files to add after the existing gallery (repeatable)")
 	}
 }
 
@@ -369,7 +370,16 @@ func (a *App) itemEditCmd() *cobra.Command {
 		Short: "Change title, description, price, attributes or images on your item",
 		Long: `Change fields on one of your items, as saving the web app's edit form
 does. Only the flags given change. --condition, --size and --attr are checked
-against the item's category (or the new --category).`,
+against the item's category (or the new --category). --image replaces the
+gallery; --append-image adds to it. The two options cannot be combined. If an
+append result is uncertain, inspect the item gallery before retrying.
+
+Examples:
+  vinted item edit 123456789 --append-image detail.jpg --append-image label.jpg --format pretty
+  # id     123456789
+  # title  Vintage mobile phone
+  # price  45.00 EUR
+  # state  available`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.requireSession(); err != nil {
@@ -377,11 +387,14 @@ against the item's category (or the new --category).`,
 			}
 			fl := cmd.Flags()
 			changed := false
-			for _, name := range []string{"title", "description", "price", "category", "condition", "size", "brand", "color", "package-size", "attr", "image"} {
+			for _, name := range []string{"title", "description", "price", "category", "condition", "size", "brand", "color", "package-size", "attr", "image", "append-image"} {
 				changed = changed || fl.Changed(name)
 			}
 			if !changed {
-				return output.Usagef("nothing to change. Pass at least one of --title, --description, --price, --category, --condition, --size, --brand, --color, --package-size, --attr, --image")
+				return output.Usagef("nothing to change. Pass at least one of --title, --description, --price, --category, --condition, --size, --brand, --color, --package-size, --attr, --image, --append-image")
+			}
+			if fl.Changed("image") && fl.Changed("append-image") {
+				return output.Usagef("--image and --append-image cannot be combined")
 			}
 			if fl.Changed("price") && f.price <= 0 {
 				return output.Usagef("--price must be positive")
@@ -393,12 +406,19 @@ against the item's category (or the new --category).`,
 					return err
 				}
 			}
+			var appendFiles []vinted.UploadImage
+			if len(f.appendImages) > 0 {
+				var err error
+				if appendFiles, err = loadItemImages(f.appendImages); err != nil {
+					return err
+				}
+			}
 			ctx := cmd.Context()
 			it, err := a.ownedItem(ctx, args[0])
 			if err != nil {
 				return err
 			}
-			e := vinted.ItemEdit{Photos: files}
+			e := vinted.ItemEdit{Photos: files, AppendPhotos: appendFiles}
 			if fl.Changed("title") {
 				e.Title = &f.title
 			}
