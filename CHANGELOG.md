@@ -9,17 +9,24 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+## 0.4.0 - 2026-12-07
+
 ### Added
 
-- Edit basic fields on an unpublished Draft and publish it when complete.
-- List the active Profile's unpublished Drafts with `item drafts`.
-- Append photos to an existing Item without replacing its gallery.
+- Edit basic fields on an unpublished Draft and publish it when complete
+  ([#21](https://github.com/Microck/vinted-cli/pull/21)).
+- List the active Profile's unpublished Drafts with `item drafts`
+  ([#20](https://github.com/Microck/vinted-cli/pull/20)).
+- Append photos to an existing Item without replacing its gallery
+  ([#22](https://github.com/Microck/vinted-cli/pull/22)).
 - Discover known Item models by Catalog and Brand name or ID, and validate
-  model selections before creation.
+  model selections before creation
+  ([#19](https://github.com/Microck/vinted-cli/pull/19)).
 
 ### Fixed
 
-- Recover a safe Session renewal diagnostic after a generic refresh error.
+- Recover a safe Session renewal diagnostic after a generic refresh error
+  ([#23](https://github.com/Microck/vinted-cli/pull/23)).
 
 ## 0.3.0 - 2026-12-07
 
