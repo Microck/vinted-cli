@@ -11,4 +11,5 @@ and model name when available. It does not expose the IMEI. Descriptions may
 still contain private information; review output before sharing it.
 
 The command reads the authenticated edit page, whose format can change. It
-does not list, edit, or publish Drafts, and rejects an Item that is not a Draft.
+rejects an Item that is not a Draft. See [Edit and publish a Draft](draft-editing.md)
+for changing or publishing a Draft.

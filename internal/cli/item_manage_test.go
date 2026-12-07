@@ -201,6 +201,21 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 			"price": map[string]any{"amount": fmt.Sprint(form["price"]), "currency_code": form["currency"]},
 			"url":   lf.srv.URL + "/items/" + fmt.Sprint(id) + "-listing",
 		}})
+	case r.Method == http.MethodGet && path == fmt.Sprintf("/items/%d/edit", draftID):
+		if !auth() {
+			return
+		}
+		state := fmt.Sprintf(`{"initialItemUploadData":{"itemEditModel":{"id":%d,"isDraft":true,"currency":"EUR","title":"Draft title","description":"Description","brandId":53,"brand":{"title":"Nike"},"catalogId":1242,"isbn":null,"imei":"synthetic-private","price":40,"packageSizeId":2,"colorIds":[1],"measurementLength":null,"measurementWidth":null,"itemAttributes":[{"code":"condition","ids":[2]}],"manufacturer":null,"manufacturerLabel":null,"model":null,"domesticShipmentPrice":null,"author":null,"bookTitle":null,"canPushUp":false,"isPromoted":false,"itemAlert":null,"measurementUnit":null,"modelHasChildren":false},"photos":[{"id":777}],"photoOrientations":[{"id":777,"orientation":90}],"parcelModel":null}}`, draftID)
+		stream, _ := json.Marshal("0:" + state + "\n")
+		_, _ = fmt.Fprintf(w, `<script>self.__next_f.push([1,%s])</script>`, stream)
+	case r.Method == http.MethodPut && path == fmt.Sprintf("/api/v2/item_upload/drafts/%d", draftID):
+		if write() {
+			writeJSON(w, map[string]any{"draft": map[string]any{"id": draftID}})
+		}
+	case r.Method == http.MethodPost && path == fmt.Sprintf("/api/v2/item_upload/drafts/%d/completion", draftID):
+		if write() {
+			writeJSON(w, map[string]any{"item": map[string]any{"id": ownItemID}})
+		}
 	case r.Method == http.MethodGet && path == "/api/v2/item_upload/items/"+ownItem:
 		if auth() {
 			writeJSON(w, map[string]any{"item": map[string]any{
@@ -515,6 +530,55 @@ func TestItemEditKeepsUntouchedFields(t *testing.T) {
 	}
 	if r := h.run("", "item", "edit", fmt.Sprint(ownItemID)); r.code != 2 || !strings.Contains(r.stderr, "nothing to change") {
 		t.Fatalf("edit without flags: exit %d %q", r.code, r.stderr)
+	}
+}
+
+func TestDraftWriteRequiresChangesAndConfirmation(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	if r := h.run("", "item", "draft-edit", "123"); r.code != 2 || !strings.Contains(r.stderr, "nothing to change") {
+		t.Fatalf("draft edit without changes: exit %d %q", r.code, r.stderr)
+	}
+	if r := h.run("", "--no-input", "item", "draft-publish", "123"); r.code != 2 || !strings.Contains(r.stderr, "--yes") {
+		t.Fatalf("draft publish without confirmation: exit %d %q", r.code, r.stderr)
+	}
+	if n := lf.writes(); n != 0 {
+		t.Fatalf("validation caused %d writes", n)
+	}
+}
+
+func TestDraftEditAndPublish(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	id := fmt.Sprint(draftID)
+	edit := h.must("", "item", "draft-edit", id, "--title", "Updated", "--price", "25")
+	publish := h.must("", "item", "draft-publish", id, "--yes")
+	for _, output := range []string{edit.stdout, publish.stdout} {
+		if strings.Contains(output, "synthetic-private") {
+			t.Fatal("draft output exposed a private field")
+		}
+	}
+	for _, tc := range []struct{ method, suffix string }{
+		{http.MethodPut, ""}, {http.MethodPost, "/completion"},
+	} {
+		calls := lf.callsTo(tc.method, "/api/v2/item_upload/drafts/"+id+tc.suffix)
+		if len(calls) != 1 {
+			t.Fatalf("%s %s: got %d calls", tc.method, tc.suffix, len(calls))
+		}
+		var body struct {
+			Draft map[string]any `json:"draft"`
+		}
+		if err := json.Unmarshal(calls[0].Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Draft["imei"] != "synthetic-private" || body.Draft["catalog_id"] != float64(1242) {
+			t.Fatal("draft fields were not preserved")
+		}
+		photos := body.Draft["assigned_photos"].([]any)
+		if len(photos) != 1 || photos[0].(map[string]any)["id"] != float64(777) || photos[0].(map[string]any)["orientation"] != float64(90) {
+			t.Fatal("draft photo orientation was not preserved")
+		}
+		if tc.method == http.MethodPut && (body.Draft["title"] != "Updated" || body.Draft["price"] != "25") {
+			t.Fatal("draft edits were not submitted")
+		}
 	}
 }
 

@@ -670,11 +670,11 @@ type DraftInfo struct {
 	ModelName   string  `json:"model_name,omitempty"`
 }
 
-// Draft reads an authenticated edit page, refusing non-drafts and unknown shapes.
-func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
-	var out DraftInfo
+// draftPage reads the authenticated upload page without exposing its contents
+// in errors; it may contain private information such as an IMEI.
+func (c *Client) draftPage(ctx context.Context, id int64) (*rscPage, any, error) {
 	if id <= 0 {
-		return out, Usage("draft id must be positive")
+		return nil, nil, Usage("draft id must be positive")
 	}
 	path := "/items/" + strconv.FormatInt(id, 10) + "/edit"
 	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, html: true, auth: true}, nil)
@@ -686,19 +686,29 @@ func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
 			if ve.Kind == KindAuth || ve.Kind == KindBlocked {
 				clean := *ve
 				clean.Body = ""
-				return out, &clean
+				return nil, nil, &clean
 			}
 			err = c.statusError(ve.Endpoint, ve.Status, nil)
 		}
-		return out, err
+		return nil, nil, err
 	}
 	page := parseRSC(raw)
 	if page == nil {
-		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+		return nil, nil, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
 	}
 	holder := page.find(func(m map[string]any) bool { _, ok := m["initialItemUploadData"]; return ok })
 	if holder == nil {
-		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+		return nil, nil, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "draft page has an unexpected shape"}
+	}
+	return page, holder["initialItemUploadData"], nil
+}
+
+// Draft reads an authenticated edit page, refusing non-drafts and unknown shapes.
+func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
+	var out DraftInfo
+	page, dataValue, err := c.draftPage(ctx, id)
+	if err != nil {
+		return out, err
 	}
 	var data struct {
 		Item struct {
@@ -714,7 +724,7 @@ func (c *Client) Draft(ctx context.Context, id int64) (DraftInfo, error) {
 			}] `json:"model"`
 		} `json:"itemEditModel"`
 	}
-	if err := page.decode(holder["initialItemUploadData"], &data); err != nil {
+	if err := page.decode(dataValue, &data); err != nil {
 		return out, &Error{Kind: KindAPIChanged, Msg: "draft data has an unexpected shape"}
 	}
 	item := data.Item

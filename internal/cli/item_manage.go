@@ -21,11 +21,85 @@ func (a *App) ownItemCmds() []*cobra.Command {
 	return []*cobra.Command{
 		a.itemCreateCmd(),
 		a.itemDraftCmd(),
+		a.itemDraftEditCmd(),
+		a.itemDraftPublishCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
 		a.itemHideCmd("hide", "Hide one of your items from the catalog and your profile", true),
 		a.itemHideCmd("unhide", "Show a hidden item again", false),
 	}
+}
+
+func (a *App) itemDraftPublishCmd() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use: "draft-publish ID", Short: "Publish one of your drafts", Args: cobra.ExactArgs(1),
+		Long: `Publish a draft after confirmation.
+
+Examples:
+  vinted item draft-publish 123456789
+  # Example JSON output after confirmation, compacted:
+  # {"action": "published", "draft_id": 123456789, "ok": true}`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || id <= 0 {
+				return output.Usagef("draft id must be positive")
+			}
+			if err := a.confirm(yes, fmt.Sprintf("Publish draft %d on Vinted?", id)); err != nil {
+				return err
+			}
+			if err := a.Client.PublishDraft(cmd.Context(), id); err != nil {
+				return err
+			}
+			return a.Printer.Print(map[string]any{"draft_id": id, "action": "published", "ok": true})
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not prompt")
+	return cmd
+}
+
+func (a *App) itemDraftEditCmd() *cobra.Command {
+	var title, description string
+	var price float64
+	cmd := &cobra.Command{
+		Use: "draft-edit ID", Short: "Edit basic fields on one of your drafts", Args: cobra.ExactArgs(1),
+		Long: `Edit the title, description or price of a draft.
+
+Examples:
+  vinted item draft-edit 123456789 --title "Updated title" --price 25
+  # Example JSON output, compacted:
+  # {"action": "edited", "item": 123456789, "ok": true}`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || id <= 0 {
+				return output.Usagef("draft id must be positive")
+			}
+			var edit vinted.DraftEdit
+			if cmd.Flags().Changed("title") {
+				edit.Title = &title
+			}
+			if cmd.Flags().Changed("description") {
+				edit.Description = &description
+			}
+			if cmd.Flags().Changed("price") {
+				edit.Price = &price
+			}
+			if err := a.Client.EditDraft(cmd.Context(), id, edit); err != nil {
+				return err
+			}
+			return a.Printer.Print(actionResult{Action: "edited", Item: id, OK: true})
+		},
+	}
+	cmd.Flags().StringVar(&title, "title", "", "new draft title")
+	cmd.Flags().StringVar(&description, "description", "", "new draft description")
+	cmd.Flags().Float64Var(&price, "price", 0, "new price, in the account's currency")
+	return cmd
 }
 
 func (a *App) itemDraftCmd() *cobra.Command {
