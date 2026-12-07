@@ -57,6 +57,6 @@ The command returns the ID, title, description, currency, price, Catalog ID,
 and model name when available. It does not expose the IMEI. Descriptions may
 still contain private information; review output before sharing it.
 
-The inspection command reads the authenticated edit page, whose format can
-change. It does not edit or publish Drafts, and rejects an Item that is not a
-Draft.
+The command reads the authenticated edit page, whose format can change. It
+rejects an Item that is not a Draft. See [Edit and publish a Draft](draft-editing.md)
+for changing or publishing a Draft.

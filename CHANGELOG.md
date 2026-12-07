@@ -11,6 +11,7 @@ upcoming changes appear under Unreleased.
 
 ### Added
 
+- Edit basic fields on an unpublished Draft and publish it when complete.
 - List the active Profile's unpublished Drafts with `item drafts`.
 - Append photos to an existing Item without replacing its gallery.
 - Discover known Item models by Catalog and Brand name or ID, and validate

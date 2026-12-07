@@ -82,6 +82,48 @@ vinted item draft ID
 
 Read a draft owned by the active profile using its numeric ID. The output excludes sensitive fields such as IMEI.
 
+## `vinted item draft-edit`
+
+Edit basic fields on one of your drafts
+
+```bash
+vinted item draft-edit ID [flags]
+```
+
+Edit the title, description or price of a draft.
+
+```bash
+vinted item draft-edit 123456789 --title "Updated title" --price 25
+# Example JSON output, compacted:
+# {"action": "edited", "item": 123456789, "ok": true}
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--description` | string | - | new draft description |
+| `--price` | float64 | `0` | new price, in the account's currency |
+| `--title` | string | - | new draft title |
+
+## `vinted item draft-publish`
+
+Publish one of your drafts
+
+```bash
+vinted item draft-publish ID [flags]
+```
+
+Publish a draft after confirmation.
+
+```bash
+vinted item draft-publish 123456789
+# Example JSON output after confirmation, compacted:
+# {"action": "published", "draft_id": 123456789, "ok": true}
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--yes` | bool | `false` | do not prompt |
+
 ## `vinted item drafts`
 
 List your unpublished drafts
