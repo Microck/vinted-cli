@@ -14,6 +14,10 @@ upcoming changes appear under Unreleased.
 - Discover known Item models by Catalog and Brand name or ID, and validate
   model selections before creation.
 
+### Fixed
+
+- Recover a safe Session renewal diagnostic after a generic refresh error.
+
 ## 0.3.0 - 2026-12-07
 
 ### Added
