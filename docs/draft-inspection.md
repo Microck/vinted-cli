@@ -42,8 +42,10 @@ ID         PRICE        TITLE                 BRAND  SIZE  URL
 page 1 of 2 (2 items); more: --page 2
 ```
 
-The table shows a next-page hint only when more pages are available. Fields
-and values depend on the Drafts returned by Vinted.
+The table shows a next-page hint only when more pages are available. JSON
+leaves out `total` and `total_pages` when they are zero, as for an empty Draft
+list, so scripts should treat a missing field as zero. Fields and values depend
+on the Drafts returned by Vinted.
 
 Read a Draft by its numeric ID using the active Profile's Session:
 

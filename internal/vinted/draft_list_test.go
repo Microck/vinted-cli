@@ -68,10 +68,26 @@ func TestDraftsRejectsMalformedEntriesWithoutEchoingThem(t *testing.T) {
 	f, c := newFake(t)
 	loggedIn(c)
 	f.override["GET /api/v2/wardrobe/3000000001/items"] = func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"items":[{"id":{"secret":"PRIVATE"}}],"pagination":{"current_page":1,"total_pages":1}}`))
+		_, _ = w.Write([]byte(`{"items":[{"id":{"secret":"PRIVATE"}}],"pagination":{"current_page":1,"total_pages":1,"total_entries":1}}`))
 	}
 	if _, err := c.Drafts(context.Background(), 1, 10); kindOf(err) != KindAPIChanged || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestDraftsRejectsInexactIDsAndUnreadableUsers(t *testing.T) {
+	for _, entry := range []string{
+		`{"id":123.9}`,
+		`{"id":2,"user":{"id":3000000002,"login":{}}}`,
+	} {
+		f, c := newFake(t)
+		loggedIn(c)
+		f.override["GET /api/v2/wardrobe/3000000001/items"] = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"items":[` + entry + `],"pagination":{"current_page":1,"total_pages":1,"total_entries":1}}`))
+		}
+		if _, err := c.Drafts(context.Background(), 1, 10); kindOf(err) != KindAPIChanged {
+			t.Fatalf("%s: expected invalid entry error, got %v", entry, err)
+		}
 	}
 }
 

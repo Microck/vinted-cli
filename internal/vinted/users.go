@@ -1,12 +1,14 @@
 package vinted
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // defaultPerPage matches what the web app asks for on profile pages.
@@ -264,6 +266,11 @@ func (c *Client) Drafts(ctx context.Context, page, perPage int) (SearchPage, err
 		return SearchPage{}, err
 	}
 	var envelope struct {
+		// Items keeps each raw id, because flexInt would truncate 123.9 to 123
+		// and report a different Draft instead of rejecting the entry.
+		Items []struct {
+			ID json.RawMessage `json:"id"`
+		} `json:"items"`
 		Pagination *struct {
 			CurrentPage  *int `json:"current_page"`
 			TotalPages   *int `json:"total_pages"`
@@ -278,8 +285,10 @@ func (c *Client) Drafts(ctx context.Context, page, perPage int) (SearchPage, err
 	if *p.CurrentPage <= 0 || *p.TotalPages < 0 || *p.TotalEntries < 0 || len(out.Items) > *p.TotalEntries || (*p.TotalPages == 0 && *p.TotalEntries > 0) || (requestedPage <= *p.TotalPages && requestedPage != *p.CurrentPage) {
 		return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an invalid draft list"}
 	}
-	for _, item := range out.Items {
-		if item.Raw != nil || item.V.ID <= 0 {
+	for i, item := range out.Items {
+		// A nested User that did not decode leaves User.V nil, which would skip
+		// the ownership check below, so treat it as a malformed entry.
+		if item.Raw != nil || item.V.ID <= 0 || !isPositiveIntID(envelope.Items[i].ID) || item.V.User.Raw != nil {
 			return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an invalid draft entry"}
 		}
 		if item.V.UserID != 0 && int64(item.V.UserID) != me {
@@ -295,6 +304,13 @@ func (c *Client) Drafts(ctx context.Context, page, perPage int) (SearchPage, err
 		pageResult.Items[i].Unparsed = nil
 	}
 	return pageResult, nil
+}
+
+// isPositiveIntID reports whether raw is a positive integer id, written as a
+// JSON number or a numeric string.
+func isPositiveIntID(raw json.RawMessage) bool {
+	v, err := strconv.ParseInt(strings.Trim(string(bytes.TrimSpace(raw)), `"`), 10, 64)
+	return err == nil && v > 0
 }
 
 // Favorites lists the logged-in account's favourited items.
