@@ -8,6 +8,26 @@ vinted item models --catalog "Mobile phones" --brand Nokia --search "Nokia 9300"
 vinted item models --catalog 3661 --brand 175494 --page 2
 ```
 
+For example, a search can return the following JSON (the IDs are illustrative):
+
+```json
+{
+  "models": [
+    {
+      "id": 123,
+      "name": "Nokia 9300",
+      "has_children": false,
+      "metadata": {
+        "collection_id": 456
+      }
+    }
+  ]
+}
+```
+
+Search results do not include pagination. Use `metadata.collection_id` as
+`--model-id` and the matching `name` as `--model-name`.
+
 Catalog names and IDs must identify a leaf in the authenticated upload tree.
 If a name is ambiguous, use its full path or numeric ID. Brand names are resolved
 against the selected Catalog's upload form; use an ID if a Brand name is

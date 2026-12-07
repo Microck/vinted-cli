@@ -34,7 +34,13 @@ func (a *App) itemModelsCmd() *cobra.Command {
 	var catalog, brand, search string
 	cmd := &cobra.Command{
 		Use: "models", Short: "List or search upload models for a Catalog and Brand", Args: cobra.NoArgs,
-		Long: "Read model options from the authenticated upload form. Supply a Catalog and Brand by name or numeric id. Use --search to find a model by name, or --page to browse the options.",
+		Long: `Read model options from the authenticated upload form. Supply a Catalog and Brand by name or numeric id. Use --search to find a model by name, or --page to browse the options.
+
+Examples:
+  vinted item models --catalog "Mobile phones" --brand Nokia --search "Nokia 9300"
+  # Example JSON output, compacted (IDs are illustrative):
+  # {"models": [{"id": 123, "name": "Nokia 9300", "has_children": false, "metadata": {"collection_id": 456}}]}
+  # Use collection_id as --model-id and name as --model-name.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.requireSession(); err != nil {
 				return err
