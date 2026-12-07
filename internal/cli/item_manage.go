@@ -21,11 +21,34 @@ func (a *App) ownItemCmds() []*cobra.Command {
 	return []*cobra.Command{
 		a.itemCreateCmd(),
 		a.itemDraftCmd(),
+		a.itemDraftsCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
 		a.itemHideCmd("hide", "Hide one of your items from the catalog and your profile", true),
 		a.itemHideCmd("unhide", "Show a hidden item again", false),
 	}
+}
+
+func (a *App) itemDraftsCmd() *cobra.Command {
+	var flags pageFlags
+	cmd := &cobra.Command{
+		Use: "drafts", Short: "List your unpublished drafts", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			if err := flags.check(); err != nil {
+				return err
+			}
+			page, err := a.Client.Drafts(cmd.Context(), flags.page, flags.limit)
+			if err != nil {
+				return err
+			}
+			return a.Printer.Print(pageView(page))
+		},
+	}
+	flags.bind(cmd)
+	return cmd
 }
 
 func (a *App) itemDraftCmd() *cobra.Command {

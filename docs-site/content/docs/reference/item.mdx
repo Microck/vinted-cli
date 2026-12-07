@@ -82,6 +82,19 @@ vinted item draft ID
 
 Read a draft owned by the active profile using its numeric ID. The output excludes sensitive fields such as IMEI.
 
+## `vinted item drafts`
+
+List your unpublished drafts
+
+```bash
+vinted item drafts [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--limit` | int | `20` | items per page |
+| `--page` | int | `1` | result page |
+
 ## `vinted item edit`
 
 Change title, description, price, attributes or images on your item

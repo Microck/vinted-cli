@@ -2,6 +2,7 @@ package vinted
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -233,6 +234,67 @@ func (c *Client) UserItems(ctx context.Context, id int64, page, perPage int) (Se
 		return SearchPage{}, notFoundAs(err, "user %d does not exist", id)
 	}
 	return c.itemList(out), nil
+}
+
+// Drafts lists one page of the active account's unpublished Items.
+func (c *Client) Drafts(ctx context.Context, page, perPage int) (SearchPage, error) {
+	me, err := c.selfID()
+	if err != nil {
+		return SearchPage{}, err
+	}
+	q := pageQuery(page, perPage)
+	q.Set("cond", "draft")
+	path := "/api/v2/wardrobe/" + strconv.FormatInt(me, 10) + "/items"
+	var out rawItemList
+	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, query: q, auth: true}, &out)
+	if err != nil {
+		// Draft errors may contain private data; do not retain provider text.
+		var ve *Error
+		if raw != nil && errors.As(err, &ve) {
+			if ve.Kind == KindAuth || ve.Kind == KindBlocked {
+				clean := *ve
+				clean.Body = ""
+				return SearchPage{}, &clean
+			}
+			if ve.Status >= 200 && ve.Status < 300 {
+				return SearchPage{}, &Error{Kind: KindAPIChanged, Status: ve.Status, Endpoint: ve.Endpoint, Msg: "vinted returned an invalid draft list"}
+			}
+			return SearchPage{}, c.statusError(ve.Endpoint, ve.Status, nil)
+		}
+		return SearchPage{}, err
+	}
+	var envelope struct {
+		Pagination *struct {
+			CurrentPage  *int `json:"current_page"`
+			TotalPages   *int `json:"total_pages"`
+			TotalEntries *int `json:"total_entries"`
+		} `json:"pagination"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || out.Items == nil || out.Pagination.Raw != nil || envelope.Pagination == nil || envelope.Pagination.CurrentPage == nil || envelope.Pagination.TotalPages == nil || envelope.Pagination.TotalEntries == nil {
+		return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an invalid draft list"}
+	}
+	p := envelope.Pagination
+	requestedPage, _ := strconv.Atoi(q.Get("page"))
+	if *p.CurrentPage <= 0 || *p.TotalPages < 0 || *p.TotalEntries < 0 || len(out.Items) > *p.TotalEntries || (*p.TotalPages == 0 && *p.TotalEntries > 0) || (requestedPage <= *p.TotalPages && requestedPage != *p.CurrentPage) {
+		return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an invalid draft list"}
+	}
+	for _, item := range out.Items {
+		if item.Raw != nil || item.V.ID <= 0 {
+			return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an invalid draft entry"}
+		}
+		if item.V.UserID != 0 && int64(item.V.UserID) != me {
+			return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned a draft for another account"}
+		}
+		if user := item.V.User.V; user != nil && user.ID != 0 && int64(user.ID) != me {
+			return SearchPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned a draft for another account"}
+		}
+	}
+	pageResult := c.itemList(out)
+	pageResult.Unparsed = nil
+	for i := range pageResult.Items {
+		pageResult.Items[i].Unparsed = nil
+	}
+	return pageResult, nil
 }
 
 // Favorites lists the logged-in account's favourited items.
