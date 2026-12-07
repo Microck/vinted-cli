@@ -461,7 +461,7 @@ func TestProtocolErrorSessionDoesNotBlockPublicCommands(t *testing.T) {
 	h.login()
 	before := decode[map[string]any](t, h.must("", "auth", "status").stdout)
 	h.fake.setBlock("/web/api/auth/refresh", &fakeBlock{status: http.StatusOK, body: []byte(`{}`)})
-	if r := h.run("", "auth", "refresh"); r.code != 7 || !strings.Contains(r.stderr, "protocol_error") {
+	if r := h.run("", "auth", "refresh"); r.code != 7 || !strings.Contains(r.stderr, "protocol_error") || !strings.Contains(r.stderr, "missing_set_cookie") {
 		t.Fatalf("refresh: exit %d %s", r.code, r.stderr)
 	}
 	h.fake.setBlock("", nil)

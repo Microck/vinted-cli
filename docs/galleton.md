@@ -149,11 +149,21 @@ name the providers as above (galleton's `examples/adapters.vinted.json` covers
 
 For a session engine `protocol_error`, the CLI can report a fixed diagnostic
 label derived from the engine's error. It may inspect the local engine status
-to obtain a more specific label; this does not repeat the provider request.
+to obtain a more specific label after import, an explicit refresh or a managed
+request; this does not repeat the provider request.
 Unrecognized messages receive the `unknown` label. The classification does not
 include raw provider messages or cookies and is a troubleshooting hint, not
 proof of the cause or confirmation that a login was rejected. It does not
 repair the renewal protocol.
+
+For example, the CLI may include this label in a `protocol_error` message:
+
+```text
+[diagnostic: renewal_rejected]
+```
+
+The label identifies the engine's classification; it does not expose the
+provider response or establish why renewal failed.
 
 ## Verification
 
