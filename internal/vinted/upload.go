@@ -680,7 +680,10 @@ func (c *Client) EditItem(ctx context.Context, id int64, e ItemEdit) (UploadedIt
 				return UploadedItem{}, uncertain(ve.Status)
 			}
 			if raw != nil {
-				if ve.Kind == KindAuth || ve.Kind == KindBlocked {
+				// Keep fixed-text auth errors and field validation errors, which
+				// name the input the caller sent; drop the raw body either way.
+				// Other provider text stays out of the error.
+				if ve.Kind == KindAuth || ve.Kind == KindBlocked || ve.Kind == KindUsage {
 					clean := *ve
 					clean.Body = ""
 					return UploadedItem{}, &clean

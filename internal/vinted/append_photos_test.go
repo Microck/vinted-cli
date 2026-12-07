@@ -76,6 +76,26 @@ func TestAppendUncertainEditDoesNotSuggestRetry(t *testing.T) {
 	}
 }
 
+func TestAppendKeepsValidationErrors(t *testing.T) {
+	f, c := newFake(t)
+	loggedIn(c)
+	f.override["GET /api/v2/item_upload/items/5"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"item":{"id":5,"photos":[{"id":42,"orientation":0}]}}`))
+	}
+	f.override["POST /api/v2/photos"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":99}`))
+	}
+	f.override["PUT /api/v2/item_upload/items/5"] = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"code":99,"message_code":"validation_error","errors":[{"field":"assigned_photos","value":"too many photos"}]}`))
+	}
+	_, err := c.EditItem(context.Background(), 5, ItemEdit{AppendPhotos: []UploadImage{{Name: "new.jpg", Data: []byte("image")}}})
+	var ve *Error
+	if !errors.As(err, &ve) || ve.Kind != KindUsage || ve.APICode != 99 || !strings.Contains(ve.Msg, "assigned_photos: too many photos") || ve.Body != "" {
+		t.Fatalf("validation error lost: %#v", err)
+	}
+}
+
 func TestExistingGallery(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
