@@ -9,6 +9,10 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+### Fixed
+
+- Recover a safe Session renewal diagnostic after a generic refresh error.
+
 ## 0.3.0 - 2026-12-07
 
 ### Added
