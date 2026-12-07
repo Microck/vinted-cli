@@ -41,5 +41,6 @@ Example JSON output after confirmation and successful publication:
 ```
 
 Pass `--yes` for non-interactive publication. Vinted may reject incomplete
-Drafts. If a request succeeds but its response cannot be verified, inspect the
-Draft and Item before attempting it again.
+Drafts. A server error, lost response or unexpected success response can leave
+the result of an edit or publication uncertain. Inspect the Draft and Item
+before attempting the operation again.

@@ -3,6 +3,7 @@ package vinted
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -73,7 +74,8 @@ func TestDraftWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			draft := body["draft"].(map[string]any)
-			if draft["imei"] != "123456" || draft["brand"] != "Example brand" || len(draft["assigned_photos"].([]any)) != 1 || draft["model"].(map[string]any)["metadata"].(map[string]any)["collection_id"] != float64(9) {
+			model := draft["model"].(map[string]any)
+			if draft["imei"] != "123456" || draft["brand"] != "Example brand" || len(draft["assigned_photos"].([]any)) != 1 || model["name"] != "Example" || model["type"] != "known" || model["has_children"] != false || model["metadata"].(map[string]any)["collection_id"] != float64(9) {
 				t.Fatal("draft fields were not preserved")
 			}
 			if publish && body["push_up"] != false {
@@ -83,15 +85,72 @@ func TestDraftWrite(t *testing.T) {
 	}
 }
 
-func TestDraftWriteRejectsIncompleteResponse(t *testing.T) {
-	f, c := newFake(t)
-	loggedIn(c)
-	f.override["POST /api/v2/item_upload/drafts/123/completion"] = func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"item":{"imei":"PRIVATE"}}`))
+type failingDraftAccount struct {
+	Account
+	writes int
+}
+
+func (a *failingDraftAccount) Send(ctx context.Context, method, url string, header http.Header, body []byte) (int, http.Header, []byte, error) {
+	if method == http.MethodPut || method == http.MethodPost {
+		a.writes++
+		return 0, nil, nil, &Error{Kind: KindNetwork, Msg: "network timeout: try again", Retryable: true}
 	}
-	err := c.writeDraft(context.Background(), 123, map[string]any{}, nil, true)
-	if kindOf(err) != KindAPIChanged || !strings.Contains(err.Error(), "before trying again") || strings.Contains(err.Error(), "PRIVATE") {
-		t.Fatalf("unexpected error: %v", err)
+	return a.Account.Send(ctx, method, url, header, body)
+}
+
+func TestDraftWriteUncertainFailure(t *testing.T) {
+	for _, publish := range []bool{false, true} {
+		for _, failure := range []string{"server", "network"} {
+			t.Run(fmt.Sprintf("publish=%t/%s", publish, failure), func(t *testing.T) {
+				f, c := newFake(t)
+				account := loggedIn(c)
+				method, endpoint := "PUT", "/api/v2/item_upload/drafts/123"
+				if publish {
+					method, endpoint = "POST", endpoint+"/completion"
+				}
+				var failing *failingDraftAccount
+				if failure == "server" {
+					f.override[method+" "+endpoint] = func(w http.ResponseWriter, _ *http.Request) {
+						http.Error(w, "PRIVATE", http.StatusInternalServerError)
+					}
+				} else {
+					failing = &failingDraftAccount{Account: account}
+					c.Account = failing
+				}
+				err := c.writeDraft(context.Background(), 123, map[string]any{}, nil, publish)
+				var ve *Error
+				if !errors.As(err, &ve) || ve.Retryable || !strings.Contains(ve.Msg, "inspect the draft or item before trying again") || strings.Contains(ve.Msg, "PRIVATE") {
+					t.Fatalf("unsafe failure: %#v", err)
+				}
+				if failure == "server" && f.count(method+" "+endpoint) != 1 || failure == "network" && failing.writes != 1 {
+					t.Fatal("draft write was retried")
+				}
+			})
+		}
+	}
+}
+
+func TestDraftWriteRejectsIncompleteResponse(t *testing.T) {
+	for _, publish := range []bool{false, true} {
+		t.Run(fmt.Sprint(publish), func(t *testing.T) {
+			f, c := newFake(t)
+			loggedIn(c)
+			method, endpoint := "PUT", "/api/v2/item_upload/drafts/123"
+			if publish {
+				method, endpoint = "POST", endpoint+"/completion"
+			}
+			f.override[method+" "+endpoint] = func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"item":{"imei":"PRIVATE"}}`))
+			}
+			err := c.writeDraft(context.Background(), 123, map[string]any{}, nil, publish)
+			var ve *Error
+			if !errors.As(err, &ve) || ve.Kind != KindGeneric || ve.Retryable || !strings.Contains(err.Error(), "before trying again") || strings.Contains(err.Error(), "PRIVATE") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if f.count(method+" "+endpoint) != 1 {
+				t.Fatal("draft write was retried")
+			}
+		})
 	}
 }
 

@@ -111,7 +111,14 @@ func (c *Client) writeDraft(ctx context.Context, id int64, form map[string]any, 
 	raw, err := c.do(ctx, request{method: method, path: path, body: body, auth: true, csrf: true}, nil)
 	if err != nil {
 		var ve *Error
-		if raw != nil && errors.As(err, &ve) {
+		if errors.As(err, &ve) {
+			if ve.Kind != KindAuth && ve.Kind != KindBlocked && (ve.Status >= 500 || ve.Status == 0) {
+				return &Error{Kind: KindGeneric, Status: ve.Status, Endpoint: method + " " + path,
+					Msg: "the draft request may have taken effect, but its result could not be verified; inspect the draft or item before trying again"}
+			}
+			if raw == nil {
+				return err
+			}
 			if ve.Kind == KindAuth || ve.Kind == KindBlocked {
 				clean := *ve
 				clean.Body = ""
@@ -119,7 +126,8 @@ func (c *Client) writeDraft(ctx context.Context, id int64, form map[string]any, 
 			}
 			return c.statusError(ve.Endpoint, ve.Status, nil)
 		}
-		return err
+		return &Error{Kind: KindGeneric, Endpoint: method + " " + path,
+			Msg: "the draft request may have taken effect, but its result could not be verified; inspect the draft or item before trying again"}
 	}
 	var response struct {
 		Item struct {
@@ -130,7 +138,7 @@ func (c *Client) writeDraft(ctx context.Context, id int64, form map[string]any, 
 		} `json:"draft"`
 	}
 	if json.Unmarshal(raw, &response) != nil || (publish && response.Item.ID <= 0) || (!publish && int64(response.Draft.ID) != id) {
-		return &Error{Kind: KindAPIChanged, Endpoint: method + " " + path, Msg: "vinted accepted the request but its result could not be verified; inspect the draft or item before trying again"}
+		return &Error{Kind: KindGeneric, Endpoint: method + " " + path, Msg: "vinted accepted the request but its result could not be verified; inspect the draft or item before trying again"}
 	}
 	return nil
 }
@@ -248,7 +256,7 @@ func draftUploadForm(data map[string]any, id int64) (map[string]any, any, error)
 		if !ok || collection <= 0 || collection != float64(int64(collection)) {
 			return invalid()
 		}
-		form["model"] = map[string]any{"metadata": metadata}
+		form["model"] = model
 	}
 	// The upload form converts a numeric price to a decimal string.
 	if price, ok := form["price"].(float64); ok {
