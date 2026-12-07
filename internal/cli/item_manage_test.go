@@ -27,6 +27,7 @@ type sellerFake struct {
 	// verification makes every write answer code 115, as Vinted does for
 	// accounts it has not verified.
 	verification     bool
+	invalidDraftList bool
 	ambiguousCatalog bool
 	ambiguousBrand   bool
 	malformedModels  bool
@@ -98,6 +99,7 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 	lf.mu.Lock()
 	lf.calls = append(lf.calls, sellerCall{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
 	verification := lf.verification
+	invalidDraftList := lf.invalidDraftList
 	ambiguousCatalog := lf.ambiguousCatalog
 	ambiguousBrand := lf.ambiguousBrand
 	malformedModels := lf.malformedModels
@@ -131,6 +133,14 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 	ownItem := fmt.Sprint(ownItemID)
 	searches := fmt.Sprintf("/web/gateway/search-bar/v2/users/%d/previous_searches", fakeUserID)
 	switch {
+	case r.Method == http.MethodGet && path == fmt.Sprintf("/api/v2/wardrobe/%d/items", fakeUserID) && r.URL.Query().Get("cond") == "draft":
+		if auth() {
+			if invalidDraftList {
+				_, _ = w.Write([]byte(`{"title":"PRIVATE-DRAFT"`))
+				return
+			}
+			writeJSON(w, map[string]any{"items": []any{map[string]any{"id": draftID, "title": "Draft"}}, "pagination": map[string]any{"current_page": 1, "total_pages": 1, "total_entries": 1}})
+		}
 	case r.Method == http.MethodGet && path == "/api/v2/item_upload/catalogs" && ambiguousCatalog:
 		if auth() {
 			writeJSON(w, map[string]any{"catalogs": []any{
@@ -310,6 +320,23 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		lf.h.fake.serve(w, r)
+	}
+}
+
+func TestItemDraftsListsAuthenticatedDrafts(t *testing.T) {
+	h, _ := newSellerHarness(t)
+	r := h.must("", "item", "drafts")
+	if !strings.Contains(r.stdout, "Draft") || !strings.Contains(r.stdout, fmt.Sprint(draftID)) {
+		t.Fatalf("drafts: %s", r.stdout)
+	}
+}
+
+func TestItemDraftsRedactsMalformedResponse(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	lf.invalidDraftList = true
+	r := h.run("", "item", "drafts")
+	if r.code != 7 || strings.Contains(r.stderr, "PRIVATE-DRAFT") {
+		t.Fatalf("draft error: exit %d, stderr %q", r.code, r.stderr)
 	}
 }
 

@@ -22,11 +22,41 @@ func (a *App) ownItemCmds() []*cobra.Command {
 		a.itemCreateCmd(),
 		a.itemModelsCmd(),
 		a.itemDraftCmd(),
+		a.itemDraftsCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
 		a.itemHideCmd("hide", "Hide one of your items from the catalog and your profile", true),
 		a.itemHideCmd("unhide", "Show a hidden item again", false),
 	}
+}
+
+func (a *App) itemDraftsCmd() *cobra.Command {
+	var flags pageFlags
+	cmd := &cobra.Command{
+		Use: "drafts", Short: "List your unpublished drafts", Args: cobra.NoArgs,
+		Long: `List one page of drafts for the active profile.
+
+Examples:
+  vinted item drafts --limit 1 --format pretty
+  # ID         PRICE        TITLE                 BRAND  SIZE  URL
+  # 123456789  45.00 EUR    Vintage mobile phone
+  # page 1 of 2 (2 items); more: --page 2`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			if err := flags.check(); err != nil {
+				return err
+			}
+			page, err := a.Client.Drafts(cmd.Context(), flags.page, flags.limit)
+			if err != nil {
+				return err
+			}
+			return a.Printer.Print(pageView(page))
+		},
+	}
+	flags.bind(cmd)
+	return cmd
 }
 
 func (a *App) itemModelsCmd() *cobra.Command {
