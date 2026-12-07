@@ -9,6 +9,11 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+### Added
+
+- Discover known Item models by Catalog and Brand name or ID, and validate
+  model selections before creation.
+
 ### Fixed
 
 - Recover a safe Session renewal diagnostic after a generic refresh error.
