@@ -9,6 +9,10 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+### Added
+
+- Append photos to an existing Item without replacing its gallery.
+
 ## 0.3.0 - 2026-12-07
 
 ### Added

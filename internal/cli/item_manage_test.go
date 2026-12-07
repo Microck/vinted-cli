@@ -207,7 +207,7 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 				"id": ownItemID, "title": "Old title", "description": "Old description", "catalog_id": 1242,
 				"price": map[string]any{"amount": "40.0", "currency_code": "EUR"}, "brand_id": 53, "brand_title": "Nike",
 				"color_ids": []int{1}, "package_size_id": 2, "is_unisex": false,
-				"photos":          []any{map[string]any{"id": 777, "url": "https://images.example/777.jpg"}},
+				"photos":          []any{map[string]any{"id": 777, "url": "https://images.example/777.jpg", "orientation": 0}},
 				"item_attributes": []any{map[string]any{"code": "size", "ids": []int{207}}, map[string]any{"code": "condition", "ids": []int{6}}},
 			}})
 		}
@@ -527,6 +527,31 @@ func TestItemEditWithoutPhotosKeepsGallery(t *testing.T) {
 	}
 	if n := len(lf.callsTo(http.MethodPost, "/api/v2/photos")); n != 0 {
 		t.Fatalf("edit without --image uploaded %d photos", n)
+	}
+}
+
+func TestItemEditAppendPhotos(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	img := testImage(t)
+	h.must("", "item", "edit", fmt.Sprint(ownItemID), "--append-image", img, "--append-image", img)
+	calls := lf.callsTo(http.MethodPut, fmt.Sprintf("/api/v2/item_upload/items/%d", ownItemID))
+	if len(calls) != 1 || !bytes.Contains(calls[0].Body, []byte(`"assigned_photos":[{"id":777,"orientation":0},{"id":5551,"orientation":0},{"id":5552,"orientation":0}]`)) {
+		t.Fatalf("append payload = %s", calls)
+	}
+	if n := len(lf.callsTo(http.MethodPost, "/api/v2/photos")); n != 2 {
+		t.Fatalf("uploaded %d photos, want 2", n)
+	}
+}
+
+func TestItemEditRejectsMixedPhotoModes(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	img := testImage(t)
+	r := h.run("", "item", "edit", fmt.Sprint(ownItemID), "--image", img, "--append-image", img)
+	if r.code != 2 || !strings.Contains(r.stderr, "cannot be combined") {
+		t.Fatalf("exit %d stderr %q", r.code, r.stderr)
+	}
+	if n := len(lf.callsTo(http.MethodPost, "/api/v2/photos")); n != 0 {
+		t.Fatalf("uploaded %d photos before rejecting flags", n)
 	}
 }
 
