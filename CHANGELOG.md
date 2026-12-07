@@ -12,6 +12,8 @@ upcoming changes appear under Unreleased.
 ### Added
 
 - Append photos to an existing Item without replacing its gallery.
+- Discover known Item models by Catalog and Brand name or ID, and validate
+  model selections before creation.
 
 ### Fixed
 

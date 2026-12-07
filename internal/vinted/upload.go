@@ -90,6 +90,66 @@ type ItemModelMetadata struct {
 	CollectionID int `json:"collection_id"`
 }
 
+// UploadModel is an option offered by the authenticated upload form.
+type UploadModel struct {
+	ID          int               `json:"id"`
+	Name        string            `json:"name"`
+	HasChildren *bool             `json:"has_children"`
+	Metadata    ItemModelMetadata `json:"metadata"`
+	Children    []UploadModel     `json:"children,omitempty"`
+}
+
+// UploadModelsPage is one page of model options, or a search result.
+type UploadModelsPage struct {
+	Models     []UploadModel `json:"models"`
+	Pagination *struct {
+		CurrentPage  int `json:"current_page"`
+		TotalPages   int `json:"total_pages"`
+		TotalEntries int `json:"total_entries"`
+		PerPage      int `json:"per_page"`
+	} `json:"pagination,omitempty"`
+}
+
+// UploadModels reads model options offered for a Catalog and Brand. Search
+// results are returned without pagination; an empty search lists one page.
+func (c *Client) UploadModels(ctx context.Context, catalogID, brandID, page, perPage int, search string) (UploadModelsPage, error) {
+	if catalogID <= 0 || brandID <= 0 || page <= 0 || perPage <= 0 || perPage > 100 {
+		return UploadModelsPage{}, Usage("catalog, brand and page must be positive; per-page must be between 1 and 100")
+	}
+	q := url.Values{"catalog_id": {strconv.Itoa(catalogID)}, "brand_id": {strconv.Itoa(brandID)}}
+	path := "/api/v2/item_upload/models"
+	if search = strings.TrimSpace(search); search != "" {
+		path += "_search"
+		q.Set("search_text", search)
+	} else {
+		q.Set("page", strconv.Itoa(page))
+		q.Set("per_page", strconv.Itoa(perPage))
+	}
+	var out UploadModelsPage
+	if err := c.getJSON(ctx, path, q, true, &out); err != nil {
+		return out, err
+	}
+	if out.Models == nil {
+		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned no model list"}
+	}
+	if !validUploadModels(out.Models, 0) {
+		return UploadModelsPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an unreadable model option"}
+	}
+	return out, nil
+}
+
+func validUploadModels(models []UploadModel, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	for _, model := range models {
+		if model.ID <= 0 || strings.TrimSpace(model.Name) == "" || model.HasChildren == nil || !validUploadModels(model.Children, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
 // ItemInput is everything the upload form submits for a new Item.
 type ItemInput struct {
 	Title         string

@@ -29,8 +29,8 @@ category, by name or id, before anything is uploaded. Attributes the category
 requires (condition, usually size) must be given. Publishing (not --draft)
 also needs --brand and --color for most categories; Vinted names any missing
 field in its error (exit 2). For a known model, pass both --model-id and
---model-name as offered by Vinted. These values are not validated against
-the model catalog by this command.
+--model-name as offered by Vinted, with --brand. The command verifies the
+model against the authenticated upload form before uploading photos.
 
 ```bash
 vinted item create --title "Levi's 501" --description "Worn twice" --price 25 --category 1840 --condition "Very good" --size "W32" --brand "Levi's" --color Blue --image front.jpg --image back.jpg
@@ -165,6 +165,31 @@ vinted item show 4815162342 | jq -r '.images[]'
 | --- | --- | --- | --- |
 | `--download` | string | - | save the photos into this `dir` |
 | `--limit` | int | `0` | with --download, fetch at most this many photos (0 = all) |
+
+## `vinted item models`
+
+List or search upload models for a Catalog and Brand
+
+```bash
+vinted item models [flags]
+```
+
+Read model options from the authenticated upload form. Supply a Catalog and Brand by name or numeric id. Use --search to find a model by name, or --page to browse the options.
+
+```bash
+vinted item models --catalog "Mobile phones" --brand Nokia --search "Nokia 9300"
+# Example JSON output, compacted (IDs are illustrative):
+# {"models": [{"id": 123, "name": "Nokia 9300", "has_children": false, "metadata": {"collection_id": 456}}]}
+# Use collection_id as --model-id and name as --model-name.
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--brand` | string | - | Brand name or numeric id |
+| `--catalog` | string | - | Catalog name or numeric id |
+| `--page` | int | `1` | page of model options |
+| `--per-page` | int | `20` | model options per page (maximum 100) |
+| `--search` | string | - | search models by name |
 
 ## `vinted item open`
 
