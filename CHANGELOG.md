@@ -2,7 +2,7 @@
 
 Notable changes are grouped by the release in which they first shipped.
 
-## Unreleased
+## 0.3.0 - 2026-12-07
 
 ### Added
 
