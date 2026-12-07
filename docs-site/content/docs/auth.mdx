@@ -124,6 +124,16 @@ service is installed; the warning does not fail either command.
 Vinted can still expire or revoke the refresh token. When that happens commands exit `3` and
 you export the cookies again.
 
+For a session engine `protocol_error`, an error may include a diagnostic label, for example:
+
+```text
+[diagnostic: renewal_rejected]
+```
+
+The label describes the engine's classification. It does not expose the provider response or
+confirm why renewal failed. Inspect the engine before reconnecting; a protocol error alone is
+not confirmation that the login was rejected.
+
 <Callout type="info" title="Upgrading from an older version">
   Versions before the session engine kept the cookies in `credentials.toml`. This one never
   reads them: such a profile shows `needs_login`, and the next write of the file removes the

@@ -13,6 +13,10 @@ upcoming changes appear under Unreleased.
 
 - Append photos to an existing Item without replacing its gallery.
 
+### Fixed
+
+- Recover a safe Session renewal diagnostic after a generic refresh error.
+
 ## 0.3.0 - 2026-12-07
 
 ### Added
