@@ -2,6 +2,31 @@
 
 Notable changes are grouped by the release in which they first shipped.
 
+## Unreleased
+
+### Added
+
+- Inspect an unpublished Item with `vinted item draft ID`
+  ([#13](https://github.com/Microck/vinted-cli/pull/13)).
+- Set a known model when creating an Item with `--model-id` and `--model-name`
+  ([#12](https://github.com/Microck/vinted-cli/pull/12)).
+- Read the authenticated upload Catalog with `category list --authenticated`
+  ([#11](https://github.com/Microck/vinted-cli/pull/11)).
+- Classify captured CLI errors locally with `go run ./cmd/vinted-diagnostic`,
+  returning fixed labels without printing captured text
+  ([#15](https://github.com/Microck/vinted-cli/pull/15)).
+
+### Fixed
+
+- Resolve Item creation and editing categories using the authenticated upload
+  Catalog while retaining anonymous public category reads
+  ([#11](https://github.com/Microck/vinted-cli/pull/11)).
+- Preserve the original HTTP status for Session renewal protocol failures and
+  report safe diagnostic labels without exposing upstream error text
+  ([#14](https://github.com/Microck/vinted-cli/pull/14)).
+- Generate Markdown-lint-compliant command reference pages
+  ([#10](https://github.com/Microck/vinted-cli/pull/10)).
+
 ## 0.2.4 - 2026-10-24
 
 ### Fixed
