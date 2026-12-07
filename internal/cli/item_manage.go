@@ -20,12 +20,63 @@ import (
 func (a *App) ownItemCmds() []*cobra.Command {
 	return []*cobra.Command{
 		a.itemCreateCmd(),
+		a.itemModelsCmd(),
 		a.itemDraftCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
 		a.itemHideCmd("hide", "Hide one of your items from the catalog and your profile", true),
 		a.itemHideCmd("unhide", "Show a hidden item again", false),
 	}
+}
+
+func (a *App) itemModelsCmd() *cobra.Command {
+	var page, perPage int
+	var catalog, brand, search string
+	cmd := &cobra.Command{
+		Use: "models", Short: "List or search upload models for a Catalog and Brand", Args: cobra.NoArgs,
+		Long: "Read model options from the authenticated upload form. Supply a Catalog and Brand by name or numeric id. Use --search to find a model by name, or --page to browse the options.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.requireSession(); err != nil {
+				return err
+			}
+			if strings.TrimSpace(search) != "" && (cmd.Flags().Changed("page") || cmd.Flags().Changed("per-page")) {
+				return output.Usagef("--search cannot be combined with --page or --per-page")
+			}
+			catalog = strings.TrimSpace(catalog)
+			brand = strings.TrimSpace(brand)
+			if catalog == "" || brand == "" {
+				return output.Usagef("--catalog and --brand are required")
+			}
+			if page <= 0 || perPage <= 0 || perPage > 100 {
+				return output.Usagef("page must be positive; per-page must be between 1 and 100")
+			}
+			if id, err := strconv.Atoi(brand); err == nil && id <= 0 {
+				return output.Usagef("--brand id must be positive")
+			}
+			if id, err := strconv.Atoi(catalog); err == nil && id <= 0 {
+				return output.Usagef("--catalog id must be positive")
+			}
+			catalogID, err := a.uploadCategory(cmd.Context(), catalog)
+			if err != nil {
+				return err
+			}
+			form, err := a.resolveForm(cmd.Context(), catalogID, itemFormFlags{brand: brand}, false)
+			if err != nil {
+				return err
+			}
+			models, err := a.Client.UploadModels(cmd.Context(), catalogID, form.brandID, page, perPage, search)
+			if err != nil {
+				return err
+			}
+			return a.Printer.Print(models)
+		},
+	}
+	cmd.Flags().StringVar(&catalog, "catalog", "", "Catalog name or numeric id")
+	cmd.Flags().StringVar(&brand, "brand", "", "Brand name or numeric id")
+	cmd.Flags().StringVar(&search, "search", "", "search models by name")
+	cmd.Flags().IntVar(&page, "page", 1, "page of model options")
+	cmd.Flags().IntVar(&perPage, "per-page", 20, "model options per page (maximum 100)")
+	return cmd
 }
 
 func (a *App) itemDraftCmd() *cobra.Command {
@@ -204,8 +255,8 @@ category, by name or id, before anything is uploaded. Attributes the category
 requires (condition, usually size) must be given. Publishing (not --draft)
 also needs --brand and --color for most categories; Vinted names any missing
 field in its error (exit 2). For a known model, pass both --model-id and
---model-name as offered by Vinted. These values are not validated against
-the model catalog by this command.
+--model-name as offered by Vinted, with --brand. The command verifies the
+model against the authenticated upload form before uploading photos.
 
 Examples:
   vinted item create --title "Levi's 501" --description "Worn twice" --price 25 --category 1840 --condition "Very good" --size "W32" --brand "Levi's" --color Blue --image front.jpg --image back.jpg
@@ -263,6 +314,26 @@ Examples:
 			form, err := a.resolveForm(ctx, catalogID, f, true)
 			if err != nil {
 				return err
+			}
+			if model != nil {
+				if form.brandID <= 0 {
+					return output.Usagef("--brand is required to verify a model")
+				}
+				options, err := a.Client.UploadModels(ctx, catalogID, form.brandID, 1, 20, model.Name)
+				if err != nil {
+					return err
+				}
+				verified := false
+				for _, option := range options.Models {
+					if option.Metadata.CollectionID == model.Metadata.CollectionID && strings.EqualFold(strings.TrimSpace(option.Name), model.Name) && option.HasChildren != nil && !*option.HasChildren {
+						model.Name = option.Name
+						verified = true
+						break
+					}
+				}
+				if !verified {
+					return output.Usagef("could not verify the model name and id for the selected category and brand")
+				}
 			}
 			currency := strings.ToUpper(f.currency)
 			if currency == "" {
@@ -472,22 +543,34 @@ func (a *App) resolveForm(ctx context.Context, catalogID int, f itemFormFlags, c
 			if err != nil {
 				return out, err
 			}
-			found := false
+			var matches []vinted.Brand
+			seen := map[int]bool{}
 			var titles []string
 			for _, b := range brands {
 				if strings.EqualFold(b.Title, f.brand) {
-					out.brandID, out.brand, found = b.ID, b.Title, true
-					break
+					if !seen[b.ID] {
+						matches = append(matches, b)
+						seen[b.ID] = true
+					}
+					continue
 				}
 				titles = append(titles, b.Title)
 			}
-			if !found {
+			if len(matches) > 1 {
+				ids := make([]string, 0, len(matches))
+				for _, match := range matches {
+					ids = append(ids, strconv.Itoa(match.ID))
+				}
+				return out, output.Usagef("brand %q is ambiguous: ids %s. Pass the id", f.brand, strings.Join(ids, ", "))
+			}
+			if len(matches) == 0 {
 				hint := ""
 				if len(titles) > 0 {
 					hint = ". Close matches: " + strings.Join(titles[:min(len(titles), 8)], ", ")
 				}
 				return out, output.Usagef("no brand named %q%s", f.brand, hint)
 			}
+			out.brandID, out.brand = matches[0].ID, matches[0].Title
 		}
 	}
 	if len(f.colors) > 0 {

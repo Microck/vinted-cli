@@ -26,13 +26,17 @@ type sellerFake struct {
 	calls []sellerCall
 	// verification makes every write answer code 115, as Vinted does for
 	// accounts it has not verified.
-	verification bool
-	photos       int
+	verification     bool
+	ambiguousCatalog bool
+	ambiguousBrand   bool
+	malformedModels  bool
+	photos           int
 }
 
 type sellerCall struct {
 	Method string
 	Path   string
+	Query  string
 	Header http.Header
 	Body   []byte
 }
@@ -92,8 +96,11 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	lf.mu.Lock()
-	lf.calls = append(lf.calls, sellerCall{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
+	lf.calls = append(lf.calls, sellerCall{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
 	verification := lf.verification
+	ambiguousCatalog := lf.ambiguousCatalog
+	ambiguousBrand := lf.ambiguousBrand
+	malformedModels := lf.malformedModels
 	lf.mu.Unlock()
 	t := lf.h.t
 	path := r.URL.Path
@@ -124,6 +131,13 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 	ownItem := fmt.Sprint(ownItemID)
 	searches := fmt.Sprintf("/web/gateway/search-bar/v2/users/%d/previous_searches", fakeUserID)
 	switch {
+	case r.Method == http.MethodGet && path == "/api/v2/item_upload/catalogs" && ambiguousCatalog:
+		if auth() {
+			writeJSON(w, map[string]any{"catalogs": []any{
+				map[string]any{"id": 1, "title": "Women", "catalogs": []any{map[string]any{"id": 10, "title": "Trainers", "catalogs": []any{}}}},
+				map[string]any{"id": 2, "title": "Men", "catalogs": []any{map[string]any{"id": 20, "title": "Trainers", "catalogs": []any{}}}},
+			}})
+		}
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/items/"+ownItem):
 		// The fixture item page, relisted under the account's own id.
 		page := bytes.ReplaceAll(fixture(t, "item.html"), []byte("1000000001"), []byte(ownItem))
@@ -173,7 +187,19 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.Method == http.MethodGet && path == "/api/v2/item_upload/brands":
 		if auth() {
-			writeJSON(w, map[string]any{"brands": []any{map[string]any{"id": 53, "title": "Nike"}, map[string]any{"id": 5977, "title": "Nike Air"}}})
+			brands := []any{map[string]any{"id": 53, "title": "Nike"}, map[string]any{"id": 5977, "title": "Nike Air"}}
+			if ambiguousBrand {
+				brands = append(brands, map[string]any{"id": 54, "title": "NIKE"})
+			}
+			writeJSON(w, map[string]any{"brands": brands})
+		}
+	case r.Method == http.MethodGet && (path == "/api/v2/item_upload/models" || path == "/api/v2/item_upload/models_search"):
+		if auth() {
+			if malformedModels {
+				writeJSON(w, map[string]any{"models": []any{nil}})
+				return
+			}
+			writeJSON(w, map[string]any{"models": []any{map[string]any{"id": 5384, "name": "Nokia 9300", "has_children": false, "metadata": map[string]any{"collection_id": 5384}}}})
 		}
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/web/gateway/shipping-estimation/external/catalogs/"):
 		if !auth() {
@@ -416,6 +442,127 @@ func TestItemCreateModelRequiresBothFields(t *testing.T) {
 	if len(lf.callsTo(http.MethodPost, "/api/v2/photos")) != 0 {
 		t.Fatal("uploaded before validating model")
 	}
+}
+
+func TestItemCreateRejectsUnverifiedModelBeforeUpload(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	r := h.run("", createArgs(testImage(t), "--model-id", "9999", "--model-name", "Nokia 9300")...)
+	if r.code != 2 || !strings.Contains(r.stderr, "could not verify") {
+		t.Fatalf("exit %d stderr %q", r.code, r.stderr)
+	}
+	if n := len(lf.callsTo(http.MethodPost, "/api/v2/photos")); n != 0 {
+		t.Fatalf("uploaded %d photos before verifying model", n)
+	}
+}
+
+func TestItemCreateRejectsMalformedModelsBeforeUpload(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	lf.malformedModels = true
+	r := h.run("", createArgs(testImage(t), "--model-id", "5384", "--model-name", "Nokia 9300")...)
+	if r.code != 7 || !strings.Contains(r.stderr, "unreadable model option") {
+		t.Fatalf("exit %d stderr %q", r.code, r.stderr)
+	}
+	if len(lf.callsTo(http.MethodPost, "/api/v2/photos")) != 0 {
+		t.Fatal("uploaded before validating model response")
+	}
+}
+
+func TestItemModelsSearch(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	r := h.must("", "item", "models", "--catalog", "1242", "--brand", "53", "--search", "Nokia 9300")
+	if !strings.Contains(r.stdout, "Nokia 9300") {
+		t.Fatalf("models: %s", r.stdout)
+	}
+	if len(lf.callsTo(http.MethodGet, "/api/v2/item_upload/models_search")) != 1 {
+		t.Fatal("expected authenticated model search")
+	}
+}
+
+func TestItemModelsResolveCatalogAndBrand(t *testing.T) {
+	for _, tc := range []struct {
+		name, catalog, brand string
+	}{
+		{"ids", "1242", "53"},
+		{"names", "Trainers", "Nike"},
+		{"catalog name and brand id", "Women > Clothing > Trainers", "53"},
+		{"catalog id and brand name", "1242", "Nike"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, lf := newSellerHarness(t)
+			h.must("", "item", "models", "--catalog", tc.catalog, "--brand", tc.brand, "--search", "Example")
+			calls := lf.callsTo(http.MethodGet, "/api/v2/item_upload/models_search")
+			if len(calls) != 1 || !strings.Contains(calls[0].Query, "catalog_id=1242") || !strings.Contains(calls[0].Query, "brand_id=53") {
+				t.Fatalf("model search calls: %+v", calls)
+			}
+			brands := lf.callsTo(http.MethodGet, "/api/v2/item_upload/brands")
+			if tc.brand == "Nike" {
+				if len(brands) != 1 || !strings.Contains(brands[0].Query, "category_id=1242") || !strings.Contains(brands[0].Query, "keyword=Nike") {
+					t.Fatalf("brand search calls: %+v", brands)
+				}
+			} else if len(brands) != 0 {
+				t.Fatalf("numeric brand caused %d brand searches", len(brands))
+			}
+		})
+	}
+}
+
+func TestItemModelsRejectInvalidInputs(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--brand", "Nike"}, "--catalog and --brand are required"},
+		{[]string{"--catalog", "1242"}, "--catalog and --brand are required"},
+		{[]string{"--catalog", "0", "--brand", "53"}, "--catalog id must be positive"},
+		{[]string{"--catalog", "1242", "--brand", "0"}, "--brand id must be positive"},
+		{[]string{"--catalog", "Women", "--brand", "Nike"}, "has subcategories"},
+		{[]string{"--catalog", "1904", "--brand", "Nike"}, "has subcategories"},
+		{[]string{"--catalog", "999999", "--brand", "Nike"}, "does not exist"},
+		{[]string{"--catalog", "Unknown", "--brand", "Nike"}, "no leaf category named"},
+		{[]string{"--catalog", "1242", "--brand", "Unknown"}, "no brand named"},
+		{[]string{"--catalog", "1242", "--brand", "53", "--page", "0"}, "page must be positive"},
+		{[]string{"--catalog", "1242", "--brand", "53", "--search", "Example", "--page", "2"}, "cannot be combined"},
+	} {
+		args := append([]string{"item", "models"}, tc.args...)
+		r := h.run("", args...)
+		if r.code != 2 || !strings.Contains(r.stderr, tc.want) {
+			t.Fatalf("%v: exit %d, stderr %q", args, r.code, r.stderr)
+		}
+	}
+	if n := len(lf.callsTo(http.MethodGet, "/api/v2/item_upload/models")) + len(lf.callsTo(http.MethodGet, "/api/v2/item_upload/models_search")); n != 0 {
+		t.Fatalf("invalid input caused %d model requests", n)
+	}
+}
+
+func TestItemModelsRejectAmbiguousCatalog(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	lf.ambiguousCatalog = true
+	r := h.run("", "item", "models", "--catalog", "Trainers", "--brand", "Nike")
+	if r.code != 2 || !strings.Contains(r.stderr, "ambiguous") {
+		t.Fatalf("ambiguous catalog: exit %d, stderr %q", r.code, r.stderr)
+	}
+	if len(lf.callsTo(http.MethodGet, "/api/v2/item_upload/models")) != 0 {
+		t.Fatal("ambiguous catalog caused a model request")
+	}
+	h.must("", "item", "models", "--catalog", "Women > Trainers", "--brand", "Nike")
+	calls := lf.callsTo(http.MethodGet, "/api/v2/item_upload/models")
+	if len(calls) != 1 || !strings.Contains(calls[0].Query, "catalog_id=10") {
+		t.Fatalf("full path did not resolve: %+v", calls)
+	}
+}
+
+func TestItemModelsRejectAmbiguousBrand(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	lf.ambiguousBrand = true
+	r := h.run("", "item", "models", "--catalog", "1242", "--brand", "Nike")
+	if r.code != 2 || !strings.Contains(r.stderr, "ambiguous") || !strings.Contains(r.stderr, "53, 54") {
+		t.Fatalf("ambiguous brand: exit %d, stderr %q", r.code, r.stderr)
+	}
+	if len(lf.callsTo(http.MethodGet, "/api/v2/item_upload/models")) != 0 {
+		t.Fatal("ambiguous brand caused a model request")
+	}
+	h.must("", "item", "models", "--catalog", "1242", "--brand", "53")
 }
 
 func TestItemCreateDraft(t *testing.T) {
