@@ -199,7 +199,12 @@ func (lf *sellerFake) serve(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, map[string]any{"models": []any{nil}})
 				return
 			}
-			writeJSON(w, map[string]any{"models": []any{map[string]any{"id": 5384, "name": "Nokia 9300", "has_children": false, "metadata": map[string]any{"collection_id": 5384}}}})
+			writeJSON(w, map[string]any{"models": []any{
+				map[string]any{"id": 5384, "name": "Nokia 9300", "has_children": false, "metadata": map[string]any{"collection_id": 5384}},
+				map[string]any{"id": 900, "name": "Nokia 9000 series", "has_children": true, "metadata": map[string]any{"collection_id": 900}, "children": []any{
+					map[string]any{"id": 9310, "name": "Nokia 9310", "has_children": false, "metadata": map[string]any{"collection_id": 9310}},
+				}},
+			}})
 		}
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/web/gateway/shipping-estimation/external/catalogs/"):
 		if !auth() {
@@ -423,6 +428,20 @@ func TestItemCreateModelPayload(t *testing.T) {
 	}
 	if body.Item.Model.Name != "Nokia 9300" || body.Item.Model.Type != "known" || body.Item.Model.Metadata.CollectionID != 5384 {
 		t.Fatalf("model=%+v", body.Item.Model)
+	}
+}
+
+func TestItemCreateVerifiesNestedLeafModel(t *testing.T) {
+	h, lf := newSellerHarness(t)
+	h.must("", createArgs(testImage(t), "--model-id", "9310", "--model-name", "nokia 9310")...)
+	calls := lf.callsTo(http.MethodPost, "/api/v2/item_upload/items")
+	if len(calls) != 1 || !bytes.Contains(calls[0].Body, []byte(`"name":"Nokia 9310"`)) {
+		t.Fatalf("publish calls=%d", len(calls))
+	}
+	// A parent option is not a selectable model, even when its id and name match.
+	r := h.run("", createArgs(testImage(t), "--model-id", "900", "--model-name", "Nokia 9000 series")...)
+	if r.code != 2 || !strings.Contains(r.stderr, "could not verify") {
+		t.Fatalf("parent accepted: exit %d stderr %q", r.code, r.stderr)
 	}
 }
 

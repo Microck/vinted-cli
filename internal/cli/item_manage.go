@@ -329,17 +329,11 @@ Examples:
 				if err != nil {
 					return err
 				}
-				verified := false
-				for _, option := range options.Models {
-					if option.Metadata.CollectionID == model.Metadata.CollectionID && strings.EqualFold(strings.TrimSpace(option.Name), model.Name) && option.HasChildren != nil && !*option.HasChildren {
-						model.Name = option.Name
-						verified = true
-						break
-					}
-				}
-				if !verified {
+				leaf := findLeafModel(options.Models, model.Metadata.CollectionID, model.Name)
+				if leaf == nil {
 					return output.Usagef("could not verify the model name and id for the selected category and brand")
 				}
+				model.Name = leaf.Name
 			}
 			currency := strings.ToUpper(f.currency)
 			if currency == "" {
@@ -464,6 +458,26 @@ type resolvedForm struct {
 // resolveForm validates the attribute, brand, colour and package flags
 // against what Vinted offers for the category. With create, required
 // attributes must be present and the package size defaults to the smallest.
+// findLeafModel walks the model tree the upload form returned, including
+// options nested under a parent's children, and returns the selectable leaf
+// (has_children false) whose collection id and name match. Parents are never
+// returned: Vinted accepts only a leaf as an Item's model.
+func findLeafModel(options []vinted.UploadModel, collectionID int, name string) *vinted.UploadModel {
+	for i := range options {
+		option := &options[i]
+		if option.HasChildren != nil && !*option.HasChildren {
+			if option.Metadata.CollectionID == collectionID && strings.EqualFold(strings.TrimSpace(option.Name), name) {
+				return option
+			}
+			continue
+		}
+		if leaf := findLeafModel(option.Children, collectionID, name); leaf != nil {
+			return leaf
+		}
+	}
+	return nil
+}
+
 func (a *App) resolveForm(ctx context.Context, catalogID int, f itemFormFlags, create bool) (resolvedForm, error) {
 	var out resolvedForm
 	wanted := map[string][]string{}
