@@ -114,10 +114,21 @@ vinted item edit ITEM [flags]
 
 Change fields on one of your items, as saving the web app's edit form
 does. Only the flags given change. --condition, --size and --attr are checked
-against the item's category (or the new --category).
+against the item's category (or the new --category). --image replaces the
+gallery; --append-image adds to it. The two options cannot be combined. If an
+append result is uncertain, inspect the item gallery before retrying.
+
+```bash
+vinted item edit 123456789 --append-image detail.jpg --append-image label.jpg --format pretty
+# id     123456789
+# title  Vintage mobile phone
+# price  45.00 EUR
+# state  available
+```
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| `--append-image` | stringArray | `[]` | image files to add after the existing gallery (repeatable) |
 | `--attr` | stringArray | `[]` | other category attribute code=value, value as name or id (repeatable) |
 | `--brand` | string | - | brand: name or id |
 | `--category` | string | - | new category: leaf id or name (see `vinted category list`) |
