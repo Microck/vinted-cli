@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -89,6 +90,66 @@ type ItemModelMetadata struct {
 	CollectionID int `json:"collection_id"`
 }
 
+// UploadModel is an option offered by the authenticated upload form.
+type UploadModel struct {
+	ID          int               `json:"id"`
+	Name        string            `json:"name"`
+	HasChildren *bool             `json:"has_children"`
+	Metadata    ItemModelMetadata `json:"metadata"`
+	Children    []UploadModel     `json:"children,omitempty"`
+}
+
+// UploadModelsPage is one page of model options, or a search result.
+type UploadModelsPage struct {
+	Models     []UploadModel `json:"models"`
+	Pagination *struct {
+		CurrentPage  int `json:"current_page"`
+		TotalPages   int `json:"total_pages"`
+		TotalEntries int `json:"total_entries"`
+		PerPage      int `json:"per_page"`
+	} `json:"pagination,omitempty"`
+}
+
+// UploadModels reads model options offered for a Catalog and Brand. Search
+// results are returned without pagination; an empty search lists one page.
+func (c *Client) UploadModels(ctx context.Context, catalogID, brandID, page, perPage int, search string) (UploadModelsPage, error) {
+	if catalogID <= 0 || brandID <= 0 || page <= 0 || perPage <= 0 || perPage > 100 {
+		return UploadModelsPage{}, Usage("catalog, brand and page must be positive; per-page must be between 1 and 100")
+	}
+	q := url.Values{"catalog_id": {strconv.Itoa(catalogID)}, "brand_id": {strconv.Itoa(brandID)}}
+	path := "/api/v2/item_upload/models"
+	if search = strings.TrimSpace(search); search != "" {
+		path += "_search"
+		q.Set("search_text", search)
+	} else {
+		q.Set("page", strconv.Itoa(page))
+		q.Set("per_page", strconv.Itoa(perPage))
+	}
+	var out UploadModelsPage
+	if err := c.getJSON(ctx, path, q, true, &out); err != nil {
+		return out, err
+	}
+	if out.Models == nil {
+		return out, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned no model list"}
+	}
+	if !validUploadModels(out.Models, 0) {
+		return UploadModelsPage{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned an unreadable model option"}
+	}
+	return out, nil
+}
+
+func validUploadModels(models []UploadModel, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	for _, model := range models {
+		if model.ID <= 0 || strings.TrimSpace(model.Name) == "" || model.HasChildren == nil || !validUploadModels(model.Children, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
 // ItemInput is everything the upload form submits for a new Item.
 type ItemInput struct {
 	Title         string
@@ -107,7 +168,7 @@ type ItemInput struct {
 
 // ItemEdit changes one of the account's Items. Nil fields keep their value;
 // Attributes replace only the codes they name; Photos, when set, replace the
-// whole gallery.
+// whole gallery. AppendPhotos adds to the gallery and cannot be combined with Photos.
 type ItemEdit struct {
 	Title         *string
 	Description   *string
@@ -119,6 +180,7 @@ type ItemEdit struct {
 	PackageSizeID *int
 	Attributes    []AttributeValue
 	Photos        []UploadImage
+	AppendPhotos  []UploadImage
 }
 
 // UploadedItem is the account's own Item as the upload API returns it.
@@ -581,6 +643,9 @@ func (c *Client) EditItem(ctx context.Context, id int64, e ItemEdit) (UploadedIt
 	if id <= 0 {
 		return UploadedItem{}, Usage("item id must be positive")
 	}
+	if len(e.Photos) > 0 && len(e.AppendPhotos) > 0 {
+		return UploadedItem{}, Usage("replacement and appended photos cannot be combined")
+	}
 	path := "/api/v2/item_upload/items/" + strconv.FormatInt(id, 10)
 	var stored struct {
 		Item map[string]any `json:"item"`
@@ -592,6 +657,24 @@ func (c *Client) EditItem(ctx context.Context, id int64, e ItemEdit) (UploadedIt
 		return UploadedItem{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "vinted returned no editable item"}
 	}
 	form := editForm(stored.Item)
+	var existing []any
+	if len(e.AppendPhotos) > 0 {
+		var ok bool
+		existing, ok = existingGallery(stored.Item)
+		if !ok {
+			if _, assigned := stored.Item["assigned_photos"]; !assigned {
+				var err error
+				existing, err = c.galleryFromEditPage(ctx, id, stored.Item)
+				if err != nil {
+					return UploadedItem{}, err
+				}
+				ok = true
+			}
+		}
+		if !ok {
+			return UploadedItem{}, &Error{Kind: KindAPIChanged, Endpoint: "GET " + path, Msg: "cannot safely read the existing photo gallery"}
+		}
+	}
 	form["id"] = id
 	if e.Title != nil {
 		form["title"] = *e.Title
@@ -629,14 +712,56 @@ func (c *Client) EditItem(ctx context.Context, id int64, e ItemEdit) (UploadedIt
 		form["temp_uuid"] = tempUUID
 		form["assigned_photos"] = photos
 	}
+	if len(e.AppendPhotos) > 0 {
+		tempUUID := newUUID()
+		photos, err := c.uploadPhotos(ctx, e.AppendPhotos, tempUUID)
+		if err != nil {
+			return UploadedItem{}, err
+		}
+		for _, photo := range photos {
+			existing = append(existing, photo)
+		}
+		form["temp_uuid"] = tempUUID
+		form["assigned_photos"] = existing
+	}
 	var out uploadAnswer
 	body := map[string]any{"item": form, "push_up": false, "parcel": nil, "upload_session_id": newUUID()}
-	if _, err := c.do(ctx, request{method: http.MethodPut, path: path, body: body, auth: true, csrf: true}, &out); err != nil {
+	uncertain := func(status int) error {
+		return &Error{Kind: KindGeneric, Status: status, Endpoint: "PUT " + path,
+			Msg: "the photo update may have taken effect, but its result could not be verified; inspect the item gallery before trying again"}
+	}
+	if raw, err := c.do(ctx, request{method: http.MethodPut, path: path, body: body, auth: true, csrf: true}, &out); err != nil {
+		if len(e.AppendPhotos) > 0 {
+			var ve *Error
+			if !errors.As(err, &ve) {
+				return UploadedItem{}, uncertain(0)
+			}
+			if ve.Kind != KindAuth && ve.Kind != KindBlocked && (ve.Status == 0 || ve.Status >= 500 || ve.Status >= 200 && ve.Status < 300) {
+				return UploadedItem{}, uncertain(ve.Status)
+			}
+			if raw != nil {
+				// Keep fixed-text auth errors and field validation errors, which
+				// name the input the caller sent; drop the raw body either way.
+				// Other provider text stays out of the error.
+				if ve.Kind == KindAuth || ve.Kind == KindBlocked || ve.Kind == KindUsage {
+					clean := *ve
+					clean.Body = ""
+					return UploadedItem{}, &clean
+				}
+				return UploadedItem{}, c.statusError(ve.Endpoint, ve.Status, nil)
+			}
+		}
 		return UploadedItem{}, notFoundAs(err, "item %d is not one of your items", id)
 	}
 	up, err := c.uploadedItem("PUT "+path, out)
 	if err != nil {
+		if len(e.AppendPhotos) > 0 {
+			return UploadedItem{}, uncertain(0)
+		}
 		return up, err
+	}
+	if len(e.AppendPhotos) > 0 && (up.ID != id || up.Draft) {
+		return UploadedItem{}, uncertain(0)
 	}
 	title, _ := form["title"].(string)
 	currency, _ := form["currency"].(string)
@@ -648,6 +773,144 @@ func (c *Client) EditItem(ctx context.Context, id int64, e ItemEdit) (UploadedIt
 		up.Hidden = true
 	}
 	return up, nil
+}
+
+// galleryFromEditPage obtains photo orientations from the authenticated edit
+// page when the editable API response contains only display photos. It accepts
+// the result only when both sources identify the same ordered gallery.
+func (c *Client) galleryFromEditPage(ctx context.Context, id int64, stored map[string]any) ([]any, error) {
+	invalid := func() ([]any, error) {
+		return nil, &Error{Kind: KindAPIChanged, Msg: "cannot safely read the existing photo gallery"}
+	}
+	photos, ok := stored["photos"].([]any)
+	if !ok {
+		return invalid()
+	}
+	path := "/items/" + strconv.FormatInt(id, 10) + "/edit"
+	raw, err := c.do(ctx, request{method: http.MethodGet, path: path, html: true, auth: true}, nil)
+	if err != nil {
+		var ve *Error
+		if raw != nil && errors.As(err, &ve) {
+			if ve.Kind == KindAuth || ve.Kind == KindBlocked {
+				clean := *ve
+				clean.Body = ""
+				return nil, &clean
+			}
+			return nil, c.statusError(ve.Endpoint, ve.Status, nil)
+		}
+		return nil, err
+	}
+	page := parseRSC(raw)
+	if page == nil {
+		return invalid()
+	}
+	holder := page.find(func(m map[string]any) bool { _, exists := m["initialItemUploadData"]; return exists })
+	if holder == nil {
+		return invalid()
+	}
+	var data struct {
+		Item struct {
+			ID      flexInt `json:"id"`
+			IsDraft *bool   `json:"isDraft"`
+		} `json:"itemEditModel"`
+		Photos       []map[string]any `json:"photos"`
+		Orientations []map[string]any `json:"photoOrientations"`
+	}
+	if page.decode(holder["initialItemUploadData"], &data) != nil || int64(data.Item.ID) != id || data.Item.IsDraft == nil || *data.Item.IsDraft || len(photos) != len(data.Photos) || len(photos) != len(data.Orientations) {
+		return invalid()
+	}
+	assigned := make([]any, 0, len(photos))
+	for i, raw := range photos {
+		photo, ok := raw.(map[string]any)
+		if !ok {
+			return invalid()
+		}
+		apiID, apiOK := galleryPhotoID(photo["id"])
+		pageID, pageOK := galleryPhotoID(data.Photos[i]["id"])
+		orientationID, orientationOK := galleryPhotoID(data.Orientations[i]["id"])
+		angle, angleOK := data.Orientations[i]["orientation"].(float64)
+		if !apiOK || !pageOK || !orientationOK || apiID != pageID || apiID != orientationID || !angleOK || math.IsNaN(angle) || math.IsInf(angle, 0) {
+			return invalid()
+		}
+		if value, exists := photo["orientation"]; exists {
+			apiAngle, ok := value.(float64)
+			if !ok || apiAngle != angle {
+				return invalid()
+			}
+		}
+		assigned = append(assigned, map[string]any{"id": apiID, "orientation": angle})
+	}
+	return assigned, nil
+}
+
+// existingGallery fails closed when the editable response cannot prove which
+// photos would be preserved by an append.
+func existingGallery(stored map[string]any) ([]any, bool) {
+	value, assigned := stored["assigned_photos"]
+	usingAssigned := assigned
+	if !assigned {
+		value, assigned = stored["photos"]
+	}
+	photos, ok := value.([]any)
+	if !assigned || !ok {
+		return nil, false
+	}
+	out := make([]any, 0, len(photos))
+	for _, value := range photos {
+		photo, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if _, ok := galleryPhotoID(photo["id"]); !ok {
+			return nil, false
+		}
+		orientation, ok := photo["orientation"].(float64)
+		if !ok || math.IsNaN(orientation) || math.IsInf(orientation, 0) {
+			return nil, false
+		}
+		if usingAssigned {
+			out = append(out, photo)
+		} else {
+			out = append(out, map[string]any{"id": photo["id"], "orientation": orientation})
+		}
+	}
+	if usingAssigned {
+		if other, exists := stored["photos"]; exists {
+			otherPhotos, ok := other.([]any)
+			if !ok || len(otherPhotos) != len(photos) {
+				return nil, false
+			}
+			for i, value := range otherPhotos {
+				photo, ok := value.(map[string]any)
+				if !ok {
+					return nil, false
+				}
+				id, valid := galleryPhotoID(photo["id"])
+				existingID, existingValid := galleryPhotoID(photos[i].(map[string]any)["id"])
+				if !valid || !existingValid || id != existingID {
+					return nil, false
+				}
+				if value, exists := photo["orientation"]; exists {
+					angle, ok := value.(float64)
+					if !ok || angle != photos[i].(map[string]any)["orientation"].(float64) {
+						return nil, false
+					}
+				}
+			}
+		}
+	}
+	return out, true
+}
+
+func galleryPhotoID(value any) (int64, bool) {
+	if n, ok := value.(float64); ok {
+		if n <= 0 || n > 1<<53 || math.Trunc(n) != n {
+			return 0, false
+		}
+		return int64(n), true
+	}
+	id, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
+	return id, err == nil && id > 0
 }
 
 // DeleteItem removes one of the account's listings for good.

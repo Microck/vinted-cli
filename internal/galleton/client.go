@@ -168,7 +168,7 @@ func (c *Client) sessionError(ctx context.Context, id string, err error) error {
 	if !ok || protocol.Code != "protocol_error" || protocol.Diagnostic != "unknown" {
 		return safe
 	}
-	if meta, statusErr := c.sdk.Status(ctx, id); statusErr == nil && meta.Error != nil && meta.Error.Code == "protocol_error" {
+	if meta, statusErr := c.sdk.Status(ctx, id); statusErr == nil && meta.ID == id && meta.Status == "protocol_error" && meta.Error != nil && meta.Error.Code == "protocol_error" {
 		protocol.Diagnostic = protocolDiagnostic(meta.Error.Message)
 	}
 	return protocol
@@ -179,7 +179,7 @@ func (c *Client) Status(ctx context.Context, id string) (Metadata, error) {
 }
 func (c *Client) Refresh(ctx context.Context, id string) (Metadata, error) {
 	out, err := c.sdk.Refresh(ctx, id)
-	return out, safeError(ctx, err)
+	return out, c.sessionError(ctx, id, err)
 }
 
 // List is every session's metadata, the scheduler's last error included.
