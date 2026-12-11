@@ -43,11 +43,6 @@ The Go browser-control libraries are included in the CLI binary; no separate lib
 needed. Chrome or Chromium is only required for `--browser`, not for manual cookie imports or
 other commands. Building from source requires the Go toolchain to obtain the module dependencies.
 
-For prototype recovery only, `--browser --browser-resume 127.0.0.1:PORT` reconnects to an
-isolated browser's local debugging endpoint. It requires exactly one Vinted tab in the default
-profile, and closes the entire browser after detecting the account. Never point it at a regular
-browser with other tabs. A failed identity check does not import the Session.
-
 `vinted auth login` parses the export with Galleton's `cookiefile` package: Netscape
 `cookies.txt`, Cookie-Editor, EditThisCookie, DevTools and Playwright JSON lists (bare or
 wrapped as `{"url": ..., "cookies": [...]}`), or a `Cookie:` header. A whole-browser export is

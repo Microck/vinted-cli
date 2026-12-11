@@ -12,8 +12,6 @@ import (
 
 	"github.com/Microck/galleton/cookiefile"
 	"github.com/Microck/vinted-cli/internal/vinted"
-	"github.com/chromedp/cdproto/browser"
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -84,97 +82,6 @@ func captureBrowserSession(browser context.Context, base string, closeBrowser fu
 	return export, err
 }
 
-// browserResume reconnects to an isolated browser started by this prototype.
-// It opens a separate tab so failure cannot close the user's existing tab.
-func browserResume(ctx context.Context, base, address string) (vinted.CookieExport, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil || host != "127.0.0.1" {
-		return vinted.CookieExport{}, errors.New("browser endpoint must be a loopback IPv4 address and port")
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return vinted.CookieExport{}, errors.New("invalid browser debugging port")
-	}
-	allocator, stopAllocator := chromedp.NewRemoteAllocator(ctx, "http://"+address)
-	defer stopAllocator()
-	root, stopRoot := chromedp.NewContext(allocator)
-	defer stopRoot()
-	targets, err := chromedp.Targets(root)
-	if err != nil {
-		return vinted.CookieExport{}, errors.New("could not connect to the isolated browser")
-	}
-	pages := 0
-	var browserContextID cdp.BrowserContextID
-	for _, target := range targets {
-		if target.Type != "page" || strings.HasPrefix(target.URL, "devtools://") {
-			continue
-		}
-		pages++
-		browserContextID = target.BrowserContextID
-		if !(target.URL == base || strings.HasPrefix(target.URL, base+"/")) {
-			return vinted.CookieExport{}, errors.New("browser contains an unexpected tab or profile; no session was imported")
-		}
-	}
-	if pages != 1 {
-		return vinted.CookieExport{}, errors.New("browser must contain exactly one Vinted tab; no session was imported")
-	}
-	tab, stopTab := chromedp.NewContext(root)
-	defer stopTab()
-	if err := chromedp.Run(tab, chromedp.Navigate(base)); err != nil {
-		return vinted.CookieExport{}, errors.New("could not open a Vinted tab in the isolated browser")
-	}
-	newTargets, err := chromedp.Targets(root)
-	if err != nil {
-		return vinted.CookieExport{}, errors.New("could not verify the browser profile")
-	}
-	matched := false
-	for _, info := range newTargets {
-		if info.TargetID == chromedp.FromContext(tab).Target.TargetID && info.BrowserContextID == browserContextID {
-			matched = true
-		}
-	}
-	if !matched {
-		return vinted.CookieExport{}, errors.New("browser tab is in a different profile; no session was imported")
-	}
-	return captureBrowserSession(tab, base, func() error {
-		closeCtx, cancel := context.WithTimeout(root, 10*time.Second)
-		defer cancel()
-		browserContext := chromedp.FromContext(root).Browser
-		// Chrome may close the transport before acknowledging Browser.close.
-		// Require both a lost connection and a closed debugging port instead.
-		closeResult := make(chan error, 1)
-		go func() {
-			closeResult <- browser.Close().Do(cdp.WithExecutor(closeCtx, chromedp.FromContext(tab).Target))
-		}()
-		select {
-		case <-browserContext.LostConnection:
-		case err := <-closeResult:
-			if err != nil {
-				return fmt.Errorf("browser close request: %w", err)
-			}
-			select {
-			case <-browserContext.LostConnection:
-			case <-closeCtx.Done():
-				return closeCtx.Err()
-			}
-		case <-closeCtx.Done():
-			return closeCtx.Err()
-		}
-		for {
-			conn, err := net.DialTimeout("tcp4", address, 200*time.Millisecond)
-			if err != nil {
-				return nil
-			}
-			conn.Close()
-			select {
-			case <-closeCtx.Done():
-				return closeCtx.Err()
-			case <-time.After(100 * time.Millisecond):
-			}
-		}
-	})
-}
-
 // browserMenuAccount reads only the current page; Galleton still verifies the
 // imported session with the provider before the profile is saved.
 func browserMenuAccount(ctx context.Context, base string) (int64, error) {
@@ -229,7 +136,6 @@ func browserAllocatorOptions() ([]chromedp.ExecAllocatorOption, error) {
 	}
 	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
 	opts = append(opts, chromedp.Flag("headless", false),
-		chromedp.Flag("enable-automation", false),
 		chromedp.Flag("remote-debugging-address", "127.0.0.1"),
 		chromedp.Flag("remote-debugging-port", strconv.Itoa(port)))
 	return opts, nil

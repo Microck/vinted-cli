@@ -31,6 +31,32 @@ after detecting the account menu and before importing the Session. The session e
 the account matches before saving it. The temporary profile is removed on normal exit; Vinted or the
 identity provider may refuse the automated browser. If that happens, use a manual export.
 
+For example, in an interactive terminal after signing in, press **Enter** at the prompt to
+accept the default `Y`:
+
+```text
+$ vinted auth login --browser --domain www.vinted.it
+Sign in to Vinted in the temporary browser. Complete any verification there; the browser will close after login.
+keep this login alive in the background? [Y/n] <Enter>
+background renewal on (launchd dev.micr.vinted-session-example)
+{
+  "profile": "default",
+  "logged_in": true,
+  "session_stored": true,
+  "account": "example_user",
+  "user_id": 123456789,
+  "source": "galleton",
+  "session_id": "vinted-example-session-id",
+  "domain": "www.vinted.it",
+  "updated_at": "2026-12-11T18:28:19Z",
+  "refresh_expires": "2026-12-18T18:28:04Z"
+}
+```
+
+The account details are examples, and the background renewal message depends on the platform.
+To answer without a prompt, pass `--service` for yes or `--no-service` for no. The prompt is
+also skipped with `--no-input`, in CI or when using `VINTED_GALLETON_*` overrides.
+
 ## Export the cookies
 
 <Steps>

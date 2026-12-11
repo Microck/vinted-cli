@@ -26,7 +26,7 @@ func (a *App) authCmd() *cobra.Command {
 }
 
 func (a *App) authLoginCmd() *cobra.Command {
-	var cookiesFile, domain, browserResumeAddress string
+	var cookiesFile, domain string
 	var cookiesStdin, withService, noService, browser bool
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -75,9 +75,6 @@ Examples:
   vinted auth login --cookies cookies.txt --no-input --service`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if browserResumeAddress != "" && !browser {
-				return output.Usagef("--browser-resume requires --browser")
-			}
 			if browser && (cookiesFile != "" || cookiesStdin) {
 				return output.Usagef("--browser cannot be combined with --cookies or --cookies-stdin")
 			}
@@ -99,13 +96,8 @@ Examples:
 				if siteErr != nil {
 					return output.Usagef("%v", siteErr)
 				}
-				if browserResumeAddress != "" {
-					fmt.Fprintln(a.Stderr, "Checking the existing isolated browser session; the browser will close if the session is imported.")
-					export, err = browserResume(cmd.Context(), base, browserResumeAddress)
-				} else {
-					fmt.Fprintln(a.Stderr, "Sign in to Vinted in the temporary browser. Complete any verification there; the browser will close after login.")
-					export, err = browserLogin(cmd.Context(), base)
-				}
+				fmt.Fprintln(a.Stderr, "Sign in to Vinted in the temporary browser. Complete any verification there; the browser will close after login.")
+				export, err = browserLogin(cmd.Context(), base)
 				if err != nil {
 					return err
 				}
@@ -180,8 +172,6 @@ Examples:
 		},
 	}
 	cmd.Flags().BoolVar(&browser, "browser", false, "sign in through a temporary browser")
-	cmd.Flags().StringVar(&browserResumeAddress, "browser-resume", "", "resume an isolated browser at a local debugging address")
-	_ = cmd.Flags().MarkHidden("browser-resume")
 	cmd.Flags().StringVar(&cookiesFile, "cookies", "", "path to a cookie export (Netscape, JSON, or a Cookie header)")
 	cmd.Flags().BoolVar(&cookiesStdin, "cookies-stdin", false, "read the cookie export from stdin")
 	cmd.Flags().StringVar(&domain, "domain", "", "Vinted site, e.g. www.vinted.fr (default: the cookies' domain)")

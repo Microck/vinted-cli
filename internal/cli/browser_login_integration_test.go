@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,16 +32,15 @@ func TestBrowserConfigurationLocal(t *testing.T) {
 	defer cancelBrowser()
 	ctx, cancel := context.WithTimeout(browser, 30*time.Second)
 	defer cancel()
-	var webdriver bool
 	var clicked bool
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.Evaluate(`navigator.webdriver`, &webdriver)); err != nil {
-		t.Fatalf("navigate and inspect: %v", err)
+	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+		t.Fatalf("navigate: %v", err)
 	}
 	if err := chromedp.Run(ctx, chromedp.Click(`test`, chromedp.ByID), chromedp.Poll(`document.getElementById('test').textContent === 'clicked'`, &clicked)); err != nil {
 		t.Fatalf("click and read: %v", err)
 	}
-	if webdriver || !clicked {
-		t.Fatalf("webdriver=%v, clicked=%v", webdriver, clicked)
+	if !clicked {
+		t.Fatalf("browser click did not work")
 	}
 }
 
@@ -58,58 +56,6 @@ func TestBrowserLoginReportsNavigationFailure(t *testing.T) {
 	_, err := browserLogin(ctx, address)
 	if err == nil || !strings.Contains(err.Error(), "browser started but could not open") {
 		t.Fatalf("expected a navigation error after browser startup, got %v", err)
-	}
-}
-
-func TestBrowserResumeLocalBrowser(t *testing.T) {
-	if os.Getenv("VINTED_TEST_BROWSER") != "1" {
-		t.Skip("set VINTED_TEST_BROWSER=1 to test with a graphical Chrome or Chromium")
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: vinted.AccessCookie, Value: "synthetic-access", Path: "/"})
-		http.SetCookie(w, &http.Cookie{Name: vinted.RefreshCookie, Value: "synthetic-refresh", Path: "/"})
-		_, _ = w.Write([]byte(`<a href="/inbox"></a><a href="/member/items/favourite_list"></a><div class="fixture_user-menu-groups"><a href="/member/123">Profile</a></div>`))
-	}))
-	defer server.Close()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	_, port, _ := net.SplitHostPort(address)
-	listener.Close()
-	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	opts = append(opts, chromedp.Flag("headless", false), chromedp.Flag("remote-debugging-port", port))
-	allocator, stopAllocator := chromedp.NewExecAllocator(context.Background(), opts...)
-	defer stopAllocator()
-	browser, stopBrowser := chromedp.NewContext(allocator)
-	defer stopBrowser()
-	ctx, cancel := context.WithTimeout(browser, 30*time.Second)
-	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := browserResume(context.Background(), server.URL, "192.0.2.1:1"); err == nil {
-		t.Fatal("accepted a non-loopback debugging endpoint")
-	}
-	if _, err := browserResume(context.Background(), "http://unexpected.invalid", address); err == nil {
-		t.Fatal("accepted an unrelated browser tab")
-	}
-	var stillOpen bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`true`, &stillOpen)); err != nil || !stillOpen {
-		t.Fatal("rejected recovery closed the original browser")
-	}
-	export, err := browserResume(context.Background(), server.URL, address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if export.BrowserUserID != 123 || !hasCookie(export.Cookies, vinted.RefreshCookie) {
-		t.Fatal("did not capture the synthetic authenticated session")
-	}
-	select {
-	case <-chromedp.FromContext(browser).Browser.LostConnection:
-	case <-time.After(5 * time.Second):
-		t.Fatal("browser remained connected after handoff")
 	}
 }
 
