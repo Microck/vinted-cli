@@ -9,6 +9,8 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+## 0.5.0 (proposed)
+
 ### Added
 
 - Sign in through a temporary browser with `auth login --browser`.
