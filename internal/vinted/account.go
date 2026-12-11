@@ -43,6 +43,8 @@ type Account interface {
 // CookieExport is a browser cookie export narrowed to the Vinted sites.
 type CookieExport struct {
 	Cookies []cookiefile.Cookie
+	// BrowserUserID is the account observed in the temporary browser, if any.
+	BrowserUserID int64
 	// Site is the Vinted site the tokens were issued for (www.vinted.fr),
 	// empty when the export does not say (a bare Cookie header) or holds
 	// logins for several sites (see Sites).

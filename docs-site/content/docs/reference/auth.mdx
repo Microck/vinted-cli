@@ -21,7 +21,13 @@ Import a browser session for the active profile.
 
 Vinted keeps the login in two browser cookies, access_token_web (short-lived)
 and refresh_token_web (HttpOnly), so the CLI needs a cookie export from a
-browser where you are logged in:
+browser where you are logged in. Use --browser to sign in through an isolated
+temporary browser profile without exporting cookies. The CLI starts its own
+local browser control connection; no developer settings or browser extension
+need to be enabled. Chrome or Chromium and a graphical desktop are required;
+the browser-control Go libraries are included in the CLI binary.
+
+To import an export manually:
 
   1. Install a cookie export extension (Cookie-Editor works) and open your
      Vinted site (`www.vinted.com`, `www.vinted.fr`, `www.vinted.es`, ...).
@@ -36,9 +42,10 @@ The cookies go into the bundled Galleton session engine's encrypted vault,
 never into credentials.toml. The engine renews the access token through
 Vinted's refresh endpoint before it expires, keeps the rotated cookies, and
 is the only party that ever uses the single-use refresh token. After the
-import, stop using that browser login (log out there and log in again if
-you need the website): the browser still holds the refresh token the engine
-spends. The site comes from the cookies' domain unless --domain is given.
+manual import, stop using that browser login (log out there and log in again
+if you need the website): the browser still holds the refresh token the engine
+spends. With --browser, the temporary browser closes before import. The site
+comes from the cookies' domain unless --domain is given.
 Google, Apple and Facebook accounts work the same way.
 
 In a terminal, a successful login then asks whether to keep it alive in the
@@ -48,6 +55,7 @@ background, which is the same as running "vinted auth service enable".
 
 ```bash
 vinted auth login
+vinted auth login --browser --domain www.vinted.it
 vinted auth login --cookies ~/Downloads/www.vinted.fr_cookies.txt --profile fr
 cat cookies.txt | vinted auth login --cookies-stdin --domain www.vinted.es
 vinted auth login --cookies cookies.txt --no-input --service
@@ -55,6 +63,7 @@ vinted auth login --cookies cookies.txt --no-input --service
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| `--browser` | bool | `false` | sign in through a temporary browser |
 | `--cookies` | string | - | path to a cookie export (Netscape, JSON, or a Cookie header) |
 | `--cookies-stdin` | bool | `false` | read the cookie export from stdin |
 | `--domain` | string | - | Vinted site, e.g. `www.vinted.fr` (default: the cookies' domain) |

@@ -26,8 +26,8 @@ func (a *App) authCmd() *cobra.Command {
 }
 
 func (a *App) authLoginCmd() *cobra.Command {
-	var cookiesFile, domain string
-	var cookiesStdin, withService, noService bool
+	var cookiesFile, domain, browserResumeAddress string
+	var cookiesStdin, withService, noService, browser bool
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Import a browser session for the active profile",
@@ -35,7 +35,13 @@ func (a *App) authLoginCmd() *cobra.Command {
 
 Vinted keeps the login in two browser cookies, access_token_web (short-lived)
 and refresh_token_web (HttpOnly), so the CLI needs a cookie export from a
-browser where you are logged in:
+browser where you are logged in. Use --browser to sign in through an isolated
+temporary browser profile without exporting cookies. The CLI starts its own
+local browser control connection; no developer settings or browser extension
+need to be enabled. Chrome or Chromium and a graphical desktop are required;
+the browser-control Go libraries are included in the CLI binary.
+
+To import an export manually:
 
   1. Install a cookie export extension (Cookie-Editor works) and open your
      Vinted site (www.vinted.com, www.vinted.fr, www.vinted.es, ...).
@@ -50,9 +56,10 @@ The cookies go into the bundled Galleton session engine's encrypted vault,
 never into credentials.toml. The engine renews the access token through
 Vinted's refresh endpoint before it expires, keeps the rotated cookies, and
 is the only party that ever uses the single-use refresh token. After the
-import, stop using that browser login (log out there and log in again if
-you need the website): the browser still holds the refresh token the engine
-spends. The site comes from the cookies' domain unless --domain is given.
+manual import, stop using that browser login (log out there and log in again
+if you need the website): the browser still holds the refresh token the engine
+spends. With --browser, the temporary browser closes before import. The site
+comes from the cookies' domain unless --domain is given.
 Google, Apple and Facebook accounts work the same way.
 
 In a terminal, a successful login then asks whether to keep it alive in the
@@ -62,11 +69,18 @@ background, which is the same as running "vinted auth service enable".
 
 Examples:
   vinted auth login
+  vinted auth login --browser --domain www.vinted.it
   vinted auth login --cookies ~/Downloads/www.vinted.fr_cookies.txt --profile fr
   cat cookies.txt | vinted auth login --cookies-stdin --domain www.vinted.es
   vinted auth login --cookies cookies.txt --no-input --service`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if browserResumeAddress != "" && !browser {
+				return output.Usagef("--browser-resume requires --browser")
+			}
+			if browser && (cookiesFile != "" || cookiesStdin) {
+				return output.Usagef("--browser cannot be combined with --cookies or --cookies-stdin")
+			}
 			if cookiesFile != "" && cookiesStdin {
 				return output.Usagef("--cookies and --cookies-stdin are exclusive; pass one")
 			}
@@ -74,7 +88,28 @@ Examples:
 				return output.Usagef("--service and --no-service are exclusive; pass one")
 			}
 			var src io.Reader
+			var export vinted.CookieExport
+			var err error
 			switch {
+			case browser:
+				if os.Getenv("VINTED_BASE_URL") != "" {
+					return output.Usagef("--browser cannot be used with VINTED_BASE_URL")
+				}
+				base, siteErr := browserSite(domain, a.Client.Base)
+				if siteErr != nil {
+					return output.Usagef("%v", siteErr)
+				}
+				if browserResumeAddress != "" {
+					fmt.Fprintln(a.Stderr, "Checking the existing isolated browser session; the browser will close if the session is imported.")
+					export, err = browserResume(cmd.Context(), base, browserResumeAddress)
+				} else {
+					fmt.Fprintln(a.Stderr, "Sign in to Vinted in the temporary browser. Complete any verification there; the browser will close after login.")
+					export, err = browserLogin(cmd.Context(), base)
+				}
+				if err != nil {
+					return err
+				}
+				domain = siteHostname(base)
 			case cookiesFile != "":
 				f, err := openCookieFile(cookiesFile)
 				if err != nil {
@@ -108,9 +143,11 @@ Examples:
 			default:
 				return output.Usagef("no cookies given. Pass --cookies FILE or --cookies-stdin (prompts need a terminal)")
 			}
-			export, err := vinted.ReadCookieExport(src, siteHostname(a.Client.Base))
-			if err != nil {
-				return output.Usagef("%v", err)
+			if !browser {
+				export, err = vinted.ReadCookieExport(src, siteHostname(a.Client.Base))
+				if err != nil {
+					return output.Usagef("%v", err)
+				}
 			}
 			if domain == "" {
 				if len(export.Sites) > 1 {
@@ -142,6 +179,9 @@ Examples:
 			return serr
 		},
 	}
+	cmd.Flags().BoolVar(&browser, "browser", false, "sign in through a temporary browser")
+	cmd.Flags().StringVar(&browserResumeAddress, "browser-resume", "", "resume an isolated browser at a local debugging address")
+	_ = cmd.Flags().MarkHidden("browser-resume")
 	cmd.Flags().StringVar(&cookiesFile, "cookies", "", "path to a cookie export (Netscape, JSON, or a Cookie header)")
 	cmd.Flags().BoolVar(&cookiesStdin, "cookies-stdin", false, "read the cookie export from stdin")
 	cmd.Flags().StringVar(&domain, "domain", "", "Vinted site, e.g. www.vinted.fr (default: the cookies' domain)")

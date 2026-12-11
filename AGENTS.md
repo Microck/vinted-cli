@@ -56,11 +56,11 @@ One named Vinted account known to the CLI, with its Session and Vinted domain. O
 _Avoid_: Account (ambiguous with the Vinted account itself), user
 
 **Session**:
-The imported browser cookies that let the CLI act as a Profile's account: `access_token_web`, `refresh_token_web` and the site's other cookies from the export. Held only by the **Session engine**; `credentials.toml` stores the engine's session ID.
+The imported browser cookies that let the CLI act as a Profile's account: `access_token_web`, `refresh_token_web` and the site's other cookies from the export. After import, held by the **Session engine**; `credentials.toml` stores the engine's session ID.
 _Avoid_: Credentials, login
 
 **Session engine**:
-The pinned Galleton daemon bundled in the binary (`internal/galleton`, `docs/galleton.md`). It keeps every Session in an encrypted vault, renews it, and sends every logged-in request with its cookies. After `auth login` hands the export over, the CLI process never holds an account cookie.
+The pinned Galleton daemon (`internal/galleton`, `docs/galleton.md`), embedded in release builds or built locally on first use by a plain `go install`. It keeps every Session in an encrypted vault, renews it, and sends every logged-in request with its cookies. After `auth login` hands the export over, the CLI process never holds an account cookie.
 _Avoid_: Daemon (fine in code), vault, token store
 
 **Access token**:
@@ -91,3 +91,23 @@ A price proposal inside a Conversation's transaction: an offer request from the 
 
 **Reservation**:
 The seller's promise of an Item to the buyer of one Conversation. Set from the Conversation, never on the Item alone.
+
+## Session diagnostics and write safety
+
+- Verify diagnostic messages and classifiers against the pinned engine; keep
+  experimental cases separate and test the full vocabulary and safe fallback.
+- Attach stored diagnostics only when Session ID, terminal state and error code
+  match. Inspect local status without replaying renewal; test client and CLI flows.
+- Confirm browser account identity, close the isolated browser before transferring
+  its rotating Session, then verify the same account through the pinned Session
+  engine before updating a Profile. Abort transfer when shutdown is unconfirmed.
+  Exercise guest, engine mismatch and shutdown failure; on engine mismatch remove
+  only the imported Session and preserve existing credentials.
+- Treat writes after 5xx, timeout or malformed success as uncertain; inspect the
+  exact resource and request before retrying, and test each mutation.
+- Before reconstructing a write, reconcile complete API and authenticated edit
+  state, identity, ordered gallery IDs and orientations; fail closed on gaps.
+- Normalize JSON IDs with integral bounds. Resolve names to one distinct ID or
+  show explicit choices; validate names and IDs alike and reject unreadable rows.
+- For private paginated lists, suppress provider error text and require consistent,
+  explicit pagination metadata; distinguish unknown totals from an empty page.

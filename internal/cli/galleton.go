@@ -665,6 +665,10 @@ func (a *App) managedLogin(ctx context.Context, export vinted.CookieExport, doma
 		forget(id, "rejected")
 		return err
 	}
+	if export.BrowserUserID != 0 && me.ID != export.BrowserUserID {
+		forget(id, "mismatched")
+		return errors.New("the session engine returned a different account than the browser; the profile was not changed")
+	}
 	a.Account.userID = me.ID
 	// The profile's site goes to config.toml first: a session for one site
 	// must never be recorded next to another site's domain. Each step that

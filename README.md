@@ -82,7 +82,17 @@ vinted doctor
 
 ### auth
 
-vinted keeps your login in browser cookies, so the cli imports them instead of asking for a password. email, google, apple, and facebook accounts all work the same way.
+vinted keeps your login in browser cookies, so the cli imports them instead of asking for a password. to sign in without exporting cookies, use a graphical desktop with Chrome or Chromium installed:
+
+```bash
+vinted auth login --browser --domain www.vinted.it
+```
+
+complete sign-in and any verification in the isolated browser. no browser extension or developer settings are required. the cli closes the browser before handing the session to the engine. the browser uses a temporary, non-incognito profile, removed on normal exit; Vinted or the identity provider may reject an automated browser.
+
+the browser-control libraries are included in the binary. Chrome or Chromium is needed only for `--browser`; manual cookie imports and other commands do not require it.
+
+the existing manual export remains available:
 
 1. log in on your vinted domain in your browser (www.vinted.com, www.vinted.fr, www.vinted.es, ...)
 2. export cookies for that site with an extension such as cookie-editor (netscape `cookies.txt` or json; a whole-browser export works too)

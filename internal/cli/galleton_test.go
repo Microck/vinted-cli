@@ -39,6 +39,30 @@ func (h *harness) engineClient() *sdk.Client {
 	return c
 }
 
+func TestBrowserImportRejectsMismatchedAccount(t *testing.T) {
+	h := newHarness(t)
+	first := decode[map[string]any](t, h.login().stdout)["session_id"].(string)
+	before, err := os.ReadFile(h.credentialsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cli.BrowserImportForTest(h.fake.cookieFile(t), fakeUserID+1)
+	if err == nil || !strings.Contains(err.Error(), "different account") {
+		t.Fatalf("expected mismatched account error, got %v", err)
+	}
+	after, err := os.ReadFile(h.credentialsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("mismatch changed stored profile")
+	}
+	sessions, err := h.engineClient().List(context.Background())
+	if err != nil || len(sessions) != 1 || sessions[0].ID != first {
+		t.Fatalf("unexpected sessions after mismatched login: %v, %v", sessions, err)
+	}
+}
+
 func (h *harness) pausedUntil() *time.Time {
 	h.t.Helper()
 	providers, err := h.engineClient().Providers(context.Background())
