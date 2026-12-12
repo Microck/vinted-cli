@@ -94,6 +94,10 @@ The seller's promise of an Item to the buyer of one Conversation. Set from the C
 
 ## Session diagnostics and write safety
 
+- Preserve `enable-automation=false` in browser login. The temporary browser
+  configuration was tested for interactive sign-in compatibility; review
+  browser sign-in compatibility before changing this setting.
+
 - Verify diagnostic messages and classifiers against the pinned engine; keep
   experimental cases separate and test the full vocabulary and safe fallback.
 - Attach stored diagnostics only when Session ID, terminal state and error code
