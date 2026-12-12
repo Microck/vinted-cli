@@ -31,7 +31,13 @@ func browserLogin(ctx context.Context, base string) (vinted.CookieExport, error)
 	if err := chromedp.Run(browser); err != nil {
 		return vinted.CookieExport{}, errors.New("could not open a supported browser; install Chrome or Chromium and ensure a graphical desktop is available")
 	}
-	if err := chromedp.Run(browser, chromedp.Navigate(base)); err != nil {
+	navigation, cancel := context.WithTimeout(browser, 30*time.Second)
+	err = chromedp.Run(navigation, chromedp.Navigate(base))
+	cancel()
+	if errors.Is(err, context.DeadlineExceeded) {
+		return vinted.CookieExport{}, errors.New("Vinted page load timed out; check the connection and try again")
+	}
+	if err != nil {
 		return vinted.CookieExport{}, errors.New("the browser started but could not open the Vinted site; check the connection and try again")
 	}
 	return captureBrowserSession(browser, base, func() error {

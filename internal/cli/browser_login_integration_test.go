@@ -59,6 +59,22 @@ func TestBrowserLoginReportsNavigationFailure(t *testing.T) {
 	}
 }
 
+func TestBrowserLoginTimesOutOnStalledNavigation(t *testing.T) {
+	if os.Getenv("VINTED_TEST_BROWSER") != "1" {
+		t.Skip("set VINTED_TEST_BROWSER=1 to test with a graphical Chrome or Chromium")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	_, err := browserLogin(ctx, server.URL)
+	if ctx.Err() != nil || err == nil || !strings.Contains(err.Error(), "page load timed out") {
+		t.Fatalf("expected navigation to time out before the caller deadline, got %v", err)
+	}
+}
+
 func TestBrowserMenuAccountStates(t *testing.T) {
 	if os.Getenv("VINTED_TEST_BROWSER") != "1" {
 		t.Skip("set VINTED_TEST_BROWSER=1 to test with a graphical Chrome or Chromium")
