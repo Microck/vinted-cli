@@ -32,9 +32,13 @@ func TestBrowserConfigurationLocal(t *testing.T) {
 	defer cancelBrowser()
 	ctx, cancel := context.WithTimeout(browser, 30*time.Second)
 	defer cancel()
+	var webdriver bool
 	var clicked bool
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
-		t.Fatalf("navigate: %v", err)
+	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.Evaluate(`navigator.webdriver`, &webdriver)); err != nil {
+		t.Fatalf("navigate and inspect: %v", err)
+	}
+	if webdriver {
+		t.Fatal("browser reports webdriver automation")
 	}
 	if err := chromedp.Run(ctx, chromedp.Click(`test`, chromedp.ByID), chromedp.Poll(`document.getElementById('test').textContent === 'clicked'`, &clicked)); err != nil {
 		t.Fatalf("click and read: %v", err)
