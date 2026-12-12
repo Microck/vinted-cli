@@ -1,6 +1,6 @@
 ---
 title: Authentication
-description: Import your browser cookies once; the bundled session engine keeps them renewed.
+description: Sign in with a temporary browser or import cookies; the session engine keeps them renewed.
 ---
 
 Vinted has no password API worth using. Email, Google, Apple and Facebook accounts all end up
@@ -9,9 +9,53 @@ session engine, which renews the short-lived access token the same way the websi
 
 <Callout type="idea" title="Why cookies">
   A password login would have to get past captcha and bot protection, and would not work for
-  social logins at all; see ADR 0001 in the repository. Cookie import is the single supported
-  path because it works identically for every account type.
+  social logins at all; see ADR 0001 in the repository. Both login methods import the
+  resulting Vinted cookies into the Session engine.
 </Callout>
+
+## Sign in with a temporary browser
+
+On a graphical desktop with Chrome or Chromium installed, run:
+
+```bash
+vinted auth login --browser --domain www.vinted.it
+```
+
+No browser extension or developer settings are required: the CLI starts its own local browser
+control connection. Its Go libraries are included in the CLI binary. Chrome or Chromium is an
+optional external dependency, needed only for `--browser`; other commands and manual cookie
+imports do not need a browser installed on the machine running the CLI.
+
+Complete sign-in and any verification in the isolated, non-incognito profile. The CLI closes the browser
+after detecting the account menu and before importing the Session. The session engine checks that
+the account matches before saving it. The temporary profile is removed on normal exit; Vinted or the
+identity provider may refuse the automated browser. If that happens, use a manual export.
+
+For example, in an interactive terminal after signing in, press **Enter** at the prompt to
+accept the default `Y`:
+
+```text
+$ vinted auth login --browser --domain www.vinted.it
+Sign in to Vinted in the temporary browser. Complete any verification there; the browser will close after login.
+keep this login alive in the background? [Y/n] <Enter>
+background renewal on (launchd dev.micr.vinted-session-example)
+{
+  "profile": "default",
+  "logged_in": true,
+  "session_stored": true,
+  "account": "example_user",
+  "user_id": 123456789,
+  "source": "galleton",
+  "session_id": "vinted-example-session-id",
+  "domain": "www.vinted.it",
+  "updated_at": "2026-12-11T18:28:19Z",
+  "refresh_expires": "2026-12-18T18:28:04Z"
+}
+```
+
+The account details are examples, and the background renewal message depends on the platform.
+To answer without a prompt, pass `--service` for yes or `--no-service` for no. The prompt is
+also skipped with `--no-input`, in CI or when using `VINTED_GALLETON_*` overrides.
 
 ## Export the cookies
 
@@ -72,7 +116,7 @@ Login validates the session and tells you who you are, so a bad export fails at 
 rather than three commands later.
 
 <Callout type="warn" title="Log out of that browser session">
-  Right after the import the engine renews the session, which spends the refresh token your
+  After a manual import the engine renews the session, which spends the refresh token your
   browser still holds. Vinted revokes a login when a spent refresh token comes back, so log out
   in that browser (and log in again if you want the website) to give it its own session.
 </Callout>

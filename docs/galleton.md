@@ -30,6 +30,19 @@ and checksums live in `internal/galleton/bundle/version.go`.
 
 ## Login
 
+`vinted auth login --browser` opens a temporary non-incognito Chrome or Chromium profile on a graphical
+desktop. Complete sign-in and any verification in the browser. The CLI captures only cookies
+for the selected Vinted site after detecting its account menu, closes the browser, and then
+imports the Session. The engine must confirm the same account before the profile is saved.
+If the page layout changes, automatic detection can fail; use manual import in that case. The temporary
+profile is removed on normal exit; an interrupted process may leave it behind. Vinted or an
+identity provider may refuse the automated browser. Use manual import if it does.
+The CLI starts the local browser control connection itself. No developer settings or browser
+extension need to be enabled. Chrome or Chromium and a graphical desktop are required.
+The Go browser-control libraries are included in the CLI binary; no separate library install is
+needed. Chrome or Chromium is only required for `--browser`, not for manual cookie imports or
+other commands. Building from source requires the Go toolchain to obtain the module dependencies.
+
 `vinted auth login` parses the export with Galleton's `cookiefile` package: Netscape
 `cookies.txt`, Cookie-Editor, EditThisCookie, DevTools and Playwright JSON lists (bare or
 wrapped as `{"url": ..., "cookies": [...]}`), or a `Cookie:` header. A whole-browser export is
@@ -40,7 +53,7 @@ renews right away, the CLI reads the account through it, and only then does `cre
 get the new session ID, the account id and the login, and the replaced session is deleted. A
 rejected import is removed from the vault again and the profile keeps its previous session.
 
-After the import the browser still holds the refresh token the engine just spent. Log out
+After a manual import the browser still holds the refresh token the engine just spent. Log out
 there (and log in again if you want the website) so the browser gets its own session.
 
 ## Lifecycle
