@@ -45,6 +45,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # The default go.sum key is shared with native checks. An exact
+          # native hit never saves these six cross-builds back to that key.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/managed-sessions.yml
       - name: Prepare all six pinned engine builds
         run: go run ./cmd/bundle-galleton -all
       - name: Cross-compile each self-contained CLI
