@@ -36,7 +36,10 @@ for the selected Vinted site after detecting its account menu, closes the browse
 imports the Session. The engine must confirm the same account before the profile is saved.
 If the page layout changes, automatic detection can fail; use manual import in that case. The temporary
 profile is removed on normal exit; an interrupted process may leave it behind. Vinted or an
-identity provider may refuse the automated browser. Use manual import if it does.
+identity provider may refuse the automated browser. Its Chrome configuration can improve
+compatibility with identity providers such as Google, but acceptance is not guaranteed. If Vinted
+reports a blocked Session, retrying later, changing networks, or using a VPN may help in some
+cases. A VPN is optional and its effectiveness varies. Manual cookie import is another option.
 The CLI starts the local browser control connection itself. No developer settings or browser
 extension need to be enabled. Chrome or Chromium and a graphical desktop are required.
 The Go browser-control libraries are included in the CLI binary; no separate library install is

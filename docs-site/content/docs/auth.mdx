@@ -29,7 +29,11 @@ imports do not need a browser installed on the machine running the CLI.
 Complete sign-in and any verification in the isolated, non-incognito profile. The CLI closes the browser
 after detecting the account menu and before importing the Session. The session engine checks that
 the account matches before saving it. The temporary profile is removed on normal exit; Vinted or the
-identity provider may refuse the automated browser. If that happens, use a manual export.
+identity provider may refuse the automated browser. The browser configuration retains a Chrome
+option that can improve compatibility with identity providers such as Google, but acceptance is
+not guaranteed. If Vinted reports a blocked Session, retrying later, changing networks, or using a
+VPN may help in some cases. A VPN is optional and its effectiveness varies. Manual cookie import
+is another option.
 
 For example, in an interactive terminal after signing in, press **Enter** at the prompt to
 accept the default `Y`:

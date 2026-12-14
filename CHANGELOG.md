@@ -9,6 +9,13 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+## 0.5.1 - 2026-12-12
+
+### Fixed
+
+- Restore the Chrome configuration used for interactive sign-in, improving
+  which may improve compatibility with identity providers such as Google.
+
 ## 0.5.0 - 2026-12-12
 
 ### Added

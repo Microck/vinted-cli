@@ -141,7 +141,10 @@ func browserAllocatorOptions() ([]chromedp.ExecAllocatorOption, error) {
 		return nil, errors.New("could not release the local browser debugging port")
 	}
 	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
+	// Preserve this option for compatibility with interactive sign-in.
+	// Identity providers may still reject the temporary browser.
 	opts = append(opts, chromedp.Flag("headless", false),
+		chromedp.Flag("enable-automation", false),
 		chromedp.Flag("remote-debugging-address", "127.0.0.1"),
 		chromedp.Flag("remote-debugging-port", strconv.Itoa(port)))
 	return opts, nil
