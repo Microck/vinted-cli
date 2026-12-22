@@ -8,7 +8,7 @@ vinted me show
 ```
 
 Release binaries contain a pinned [Galleton](https://github.com/Microck/galleton) daemon
-(v0.1.1) for their OS and architecture. It holds the account's cookies in an encrypted vault,
+(v0.1.3) for their OS and architecture. It holds the account's cookies in an encrypted vault,
 renews the access token through Vinted's refresh endpoint, keeps the cookies every response
 sets, and sends every account request with them attached. Apart from reading the export during
 `vinted auth login`, the CLI never holds an account cookie, and it never sees a renewed one, so no

@@ -3,7 +3,7 @@ module github.com/Microck/vinted-cli
 go 1.25.0
 
 require (
-	github.com/Microck/galleton v0.1.1
+	github.com/Microck/galleton v0.1.3
 	github.com/adrg/xdg v0.5.3
 	github.com/chromedp/cdproto v0.0.0-20250724212937-08a3db8b4327
 	github.com/chromedp/chromedp v0.14.2

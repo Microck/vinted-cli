@@ -1,5 +1,5 @@
-github.com/Microck/galleton v0.1.1 h1:VL9/vGAwHZ/uZeE6tzx9M7Sgee0iMPr4KnCnv7jCGz8=
-github.com/Microck/galleton v0.1.1/go.mod h1:hp07LS66wDIysy70Z7P0Q7WOZEFP63hYsVC7gx4B+yk=
+github.com/Microck/galleton v0.1.3 h1:l9/+40nlCtaGtFwsM0wcGVVGxJqLz7MXYAesXyXSi1Y=
+github.com/Microck/galleton v0.1.3/go.mod h1:hp07LS66wDIysy70Z7P0Q7WOZEFP63hYsVC7gx4B+yk=
 github.com/adrg/xdg v0.5.3 h1:xRnxJXne7+oWDatRhR1JLnvuccuIeCoBu2rtuLqQB78=
 github.com/adrg/xdg v0.5.3/go.mod h1:nlTsY+NNiCBGCK2tpm09vRqfVzrc2fLmXGpBLF0zlTQ=
 github.com/chromedp/cdproto v0.0.0-20250724212937-08a3db8b4327 h1:UQ4AU+BGti3Sy/aLU8KVseYKNALcX9UXY6DfpwQ6J8E=
