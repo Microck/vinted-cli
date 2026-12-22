@@ -42,6 +42,10 @@ type fakeVinted struct {
 	// itemPage, when set, replaces the item.html fixture, so item watch
 	// tests can change the listing between checks.
 	itemPage []byte
+	// extraCookies are raw Set-Cookie lines added to every response whose
+	// path starts with extraCookiesPath.
+	extraCookies     []string
+	extraCookiesPath string
 }
 
 type fakeBlock struct {
@@ -53,6 +57,12 @@ type fakeBlock struct {
 func (f *fakeVinted) setBlock(path string, b *fakeBlock) {
 	f.mu.Lock()
 	f.block, f.blockPath = b, path
+	f.mu.Unlock()
+}
+
+func (f *fakeVinted) setExtraCookies(path string, lines ...string) {
+	f.mu.Lock()
+	f.extraCookies, f.extraCookiesPath = lines, path
 	f.mu.Unlock()
 }
 
@@ -222,6 +232,11 @@ func (f *fakeVinted) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, fakeRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.Query()})
 	block, blockPath := f.block, f.blockPath
+	if strings.HasPrefix(r.URL.Path, f.extraCookiesPath) {
+		for _, line := range f.extraCookies {
+			w.Header().Add("Set-Cookie", line)
+		}
+	}
 	f.mu.Unlock()
 	if block != nil && strings.HasPrefix(r.URL.Path, blockPath) {
 		if block.retryAfter != "" {

@@ -238,6 +238,27 @@ func TestReloginReplacesTheSessionOnlyWhenTheNewOneWorks(t *testing.T) {
 	h.must("", "me", "show")
 }
 
+// Vinted can send a partitioned or non-standard cookie that the engine cannot
+// store. It is not part of the login, so neither a renewal nor an ordinary
+// request carrying one may end the Session.
+func TestUnsupportedCookiesKeepTheSession(t *testing.T) {
+	for _, path := range []string{"/web/api/auth/refresh", "/api/"} {
+		t.Run(path, func(t *testing.T) {
+			h := newHarness(t)
+			h.fake.setExtraCookies(path,
+				"tracker=x; Path=/; Secure; SameSite=None; Partitioned",
+				`weird="a"b"; Path=/`)
+			h.login()
+			h.must("", "me", "show")
+			h.must("", "auth", "refresh")
+			h.must("", "me", "show")
+			if st := decode[map[string]any](t, h.must("", "auth", "status").stdout); st["logged_in"] != true {
+				t.Fatalf("session after unsupported cookies: %v", st)
+			}
+		})
+	}
+}
+
 // A block on the engine's own renewal starts the shared cooldown and the
 // engine pause, the same as a block the CLI saw on one of its requests.
 func TestBlockedEngineRenewalStartsTheCooldown(t *testing.T) {

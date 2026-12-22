@@ -9,6 +9,17 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+## 0.5.2 - 2026-12-22
+
+### Fixed
+
+- Keep the Session when Vinted sends a partitioned or non-standard cookie next
+  to the login cookies. Before, `auth login` and `auth refresh` failed with
+  `invalid_cookie_rotation`, and ordinary requests could end the Session. If a
+  Session already failed this way, run `vinted auth login` again. This updates
+  the bundled Galleton Session engine to v0.1.3
+  ([galleton#8](https://github.com/Microck/galleton/pull/8)).
+
 ## 0.5.1 - 2026-12-12
 
 ### Fixed
