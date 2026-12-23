@@ -9,6 +9,8 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+## 0.6.0 - 2026-12-23
+
 ### Changed
 
 - The Session engine is now shared by every CLI that uses Galleton (v0.2.1). It
