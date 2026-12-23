@@ -813,27 +813,27 @@ func TestDebugRedactsCookies(t *testing.T) {
 	}
 }
 
-func TestAdapterCoversEverySiteWithItsGateway(t *testing.T) {
-	raw, err := Adapter(DefaultBase, "VINTED_GALLETON_PROXY", 2*time.Second)
+func TestProviderConfigCoversASiteWithItsGateway(t *testing.T) {
+	const proxy = "socks5h://user:pw@127.0.0.1:1080"
+	raw, err := ProviderConfig(DefaultBase, proxy, 2*time.Second, 6*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc struct {
-		Providers []adapterProvider `json:"providers"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	var com adapterProvider
+	if err := json.Unmarshal(raw, &com); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Providers) != len(siteLanguages)+1 {
-		t.Fatalf("%d providers for %d sites", len(doc.Providers), len(siteLanguages)+1)
-	}
-	com := doc.Providers[0]
-	if com.Name != "vinted" || com.CookieDomain != ".www.vinted.com" || com.MinIntervalMS != 2000 || com.ProxyEnv != "VINTED_GALLETON_PROXY" ||
+	if com.Name != "vinted" || com.CookieDomain != ".www.vinted.com" || com.MinIntervalMS != 2000 || com.BlockPauseSeconds != 6*60*60 || com.Proxy != proxy ||
 		strings.Join(com.Origins, " ") != "https://www.vinted.com https://api.www.vinted.com" || com.MaxRequestBodyBytes < MaxPhotoBytes {
 		t.Fatalf("www.vinted.com provider %+v", com)
 	}
-	if n := len(AllOrigins(DefaultBase)); n != 2*len(doc.Providers) {
-		t.Fatalf("AllOrigins has %d origins for %d providers", n, len(doc.Providers))
+	names := map[string]bool{}
+	for _, base := range allSites() {
+		name := Provider(base)
+		if names[name] || ProviderBase(name, "") != base {
+			t.Fatalf("provider %s does not name %s alone", name, base)
+		}
+		names[name] = true
 	}
 }
 

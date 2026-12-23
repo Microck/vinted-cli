@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -118,10 +119,27 @@ Examples:
 			if err := a.saveConfig(); err != nil {
 				return err
 			}
+			if args[0] == "proxy" {
+				if err := a.moveSessionsToProxy(cmd.Context()); err != nil {
+					return fmt.Errorf("config.toml is saved, but the saved sessions still use the previous proxy: %w", managedError(err))
+				}
+			}
 			return a.Printer.Print(map[string]any{args[0]: value})
 		}},
 	)
 	return cmd
+}
+
+// moveSessionsToProxy makes the session engine use the proxy that was just
+// configured, for every profile. VINTED_PROXY overrides the config, so with it
+// nothing changed.
+func (a *App) moveSessionsToProxy(ctx context.Context) error {
+	if !hasSession(a.Creds) || os.Getenv("VINTED_PROXY") != "" || !a.engineSaved() {
+		return nil
+	}
+	a.useSite(a.Client.Base)
+	_, err := a.openEngine(ctx, a.profileSites(), true)
+	return err
 }
 
 func (a *App) configDoc() (map[string]any, error) {
@@ -282,7 +300,7 @@ would be refused) and doctor exits 5. Any other failed check exits 1.`,
 				add("schedule", nil, state)
 			}
 			if s, ok := a.Creds.Profiles[a.Profile]; ok {
-				if w := a.renewalWarning(s); w != "" {
+				if w := a.renewalWarning(ctx, s); w != "" {
 					rep.Checks = append(rep.Checks, doctorCheck{Name: "renewal", OK: true, Warn: true, Detail: w})
 				}
 			}

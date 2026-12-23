@@ -524,9 +524,9 @@ service units pass a tenth of their interval.`,
 	return cmd
 }
 
-// keepSessionAlive attaches to the session engine once per check run, so its
-// scheduler renews a stored session that is due while the check runs (and for
-// the engine's short idle grace after it). Watches read public data, so a
+// keepSessionAlive connects to the session engine once per check run, so its
+// scheduler renews a stored session that is due while the check runs and for
+// the ten minutes the engine stays up after it. Watches read public data, so a
 // scheduled timer would otherwise leave the login to go stale. Failure is a
 // warning: the watches themselves ran.
 func (a *App) keepSessionAlive(ctx context.Context) {
@@ -868,10 +868,10 @@ func (a *App) serviceCommandLine(iv time.Duration) (string, []string, error) {
 var (
 	serviceEnvXDGKeys   = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}
 	serviceEnvProxyKeys = []string{"VINTED_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"}
-	// The external session engine selection and custom CA trust are paths and
-	// URLs, not secrets; without them a background run would use another
-	// engine (a vault without the session) or fail TLS.
-	serviceEnvURLKeys = append([]string{"VINTED_BASE_URL", "VINTED_GALLETON_DIR", "VINTED_GALLETON_URL", "VINTED_GALLETON_TOKEN_FILE", "SSL_CERT_FILE", "SSL_CERT_DIR"}, serviceEnvProxyKeys...)
+	// The session engine's directory and custom CA trust are paths, not
+	// secrets; without them a background run would use another engine (a vault
+	// without the session) or fail TLS.
+	serviceEnvURLKeys = append([]string{"VINTED_BASE_URL", "VINTED_GALLETON_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR"}, serviceEnvProxyKeys...)
 )
 
 // systemdEnv renders the frozen environment as Environment= lines, and
@@ -988,12 +988,14 @@ func serviceEnv() [][2]string {
 //
 // ExecStart is word-split, so the executable is quoted: a home directory with
 // a space in it would otherwise produce a unit that fails on every trigger.
+// KillMode=process leaves the session engine alone if this check started it:
+// other programs share it.
 // The append: paths take the rest of the line and need no quoting, but every
 // value still has its % doubled against specifier expansion.
 func systemdUnits(profile, exe string, args []string, logFile string, iv time.Duration, env [][2]string) (service, timer string) {
 	envLines := systemdEnv(env)
 	log := systemdLiteral(logFile)
-	service = fmt.Sprintf("[Unit]\nDescription=vinted-cli watch checks (%s)\n\n[Service]\nType=oneshot\n%sExecStart=%s %s\nStandardOutput=append:%s\nStandardError=append:%s\n",
+	service = fmt.Sprintf("[Unit]\nDescription=vinted-cli watch checks (%s)\n\n[Service]\nType=oneshot\nKillMode=process\n%sExecStart=%s %s\nStandardOutput=append:%s\nStandardError=append:%s\n",
 		profile, envLines, systemdQuote(exe), systemdLiteral(strings.Join(args, " ")), log, log)
 	timer = fmt.Sprintf("[Unit]\nDescription=vinted-cli watch timer (%s)\n\n[Timer]\nOnBootSec=2m\nOnUnitActiveSec=%s\n\n[Install]\nWantedBy=timers.target\n",
 		profile, formatSystemd(iv))

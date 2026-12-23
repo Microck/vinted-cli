@@ -20,25 +20,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build verified native engine
-        run: go run ./cmd/bundle-galleton
-      - name: Real engine lifecycle and TLS renewal
-        run: go test -tags galleton_bundle ./internal/galleton ./internal/config -count=1 -timeout=120s
-      - name: CLI against the bundled engine
+      - name: Session engine client and configuration
+        run: go test ./internal/galleton ./internal/config -count=1 -timeout=120s
+      - name: CLI against the real session engine
         if: runner.os != 'Windows'
-        run: go test -tags galleton_bundle ./internal/cli -count=1 -timeout=600s
-      - name: Plain Go install preparation
-        if: runner.os == 'Linux'
-        env:
-          VINTED_TEST_SOURCE_BUILD: "1"
-        run: go test ./internal/galleton -run TestSourceBuildPreparesPinnedEngine -count=1 -timeout=120s
+        run: go test ./internal/cli -count=1 -timeout=600s
       - name: Race checks
         if: runner.os == 'Linux'
-        run: go test -race -tags galleton_bundle ./... -count=1 -timeout=900s
-      - name: Bundled CLI
-        run: go build -tags galleton_bundle -o vinted-test${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/vinted
+        run: go test -race ./... -count=1 -timeout=900s
+      - name: Build the CLI
+        run: go build -o vinted-test${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/vinted
 
-  release-bundles:
+  cross-builds:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,13 +43,11 @@ jobs:
           cache-dependency-path: |
             go.sum
             .github/workflows/managed-sessions.yml
-      - name: Prepare all six pinned engine builds
-        run: go run ./cmd/bundle-galleton -all
-      - name: Cross-compile each self-contained CLI
+      - name: Cross-compile the CLI
         run: |
           for os in linux darwin windows; do
             for arch in amd64 arm64; do
-              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -tags galleton_bundle -o "/tmp/vinted-$os-$arch" ./cmd/vinted
+              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -o "/tmp/vinted-$os-$arch" ./cmd/vinted
             done
           done
       - name: Check GoReleaser configuration

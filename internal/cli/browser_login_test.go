@@ -20,11 +20,6 @@ func BrowserImportForTest(cookiePath string, browserID int64) error {
 	if err := a.setup(root); err != nil {
 		return err
 	}
-	defer func() {
-		if a.sessionClient != nil {
-			a.sessionClient.Close()
-		}
-	}()
 	f, err := os.Open(cookiePath)
 	if err != nil {
 		return err

@@ -1,0 +1,29 @@
+{
+  "version": "0.2.1",
+  "files": {
+    "linux-amd64": {
+      "url": "https://github.com/Microck/galleton/releases/download/v0.2.1/galleton-linux-amd64",
+      "sha256": "d3ebabc144b40044ba74c57a6f843d29da8802cdd3f57119b3896d9110104184"
+    },
+    "linux-arm64": {
+      "url": "https://github.com/Microck/galleton/releases/download/v0.2.1/galleton-linux-arm64",
+      "sha256": "7d39d2a60afdf6aa72fd0f49f0aafc386d0a4f1b6a5313c9dbeec3cfdedb4824"
+    },
+    "darwin-amd64": {
+      "url": "https://github.com/Microck/galleton/releases/download/v0.2.1/galleton-darwin-amd64",
+      "sha256": "006e93fb5814545c53f47c6357bcf949609e06b3ecddc5d42a7deb641f2d01f6"
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/Microck/galleton/releases/download/v0.2.1/galleton-darwin-arm64",
+      "sha256": "fa54d322b03d9ff5d98b5bdda106778e05b903c9ff7b5384a38a548e19bf901b"
+    },
+    "windows-amd64": {
+      "url": "https://github.com/Microck/galleton/releases/download/v0.2.1/galleton-windows-amd64.exe",
+      "sha256": "26e710159e24a5dc5a7718b157a3d880ab80a9cf41171f3bc5e4b269bfa62009"
+    },
+    "windows-arm64": {
+      "url": "https://github.com/Microck/galleton/releases/download/v0.2.1/galleton-windows-arm64.exe",
+      "sha256": "5199f225b7720b6d496d5ccde2ff9294c57bbef64b0a95ce32beb994d5160145"
+    }
+  }
+}

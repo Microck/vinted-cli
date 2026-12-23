@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -99,19 +100,25 @@ func TestBlockPausesTheEngineUntilCooldownClear(t *testing.T) {
 	h.must("", "me", "show")
 }
 
+// setCooldown writes a cooldown for host, as another process records one.
+func (h *harness) setCooldown(host string) {
+	h.t.Helper()
+	path := filepath.Join(h.home, "state", "vinted-cli", "throttle.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	until := time.Now().Add(6 * time.Hour).UTC().Format(time.RFC3339)
+	st := `{"sites":{"` + host + `":{"blocked_until":"` + until + `","block_cause":"test"}}}`
+	if err := os.WriteFile(path, []byte(st), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // A cooldown on another custom site does not pause this site's engine
 // provider: every custom host shares the provider name.
 func TestOtherCustomSiteCooldownLeavesTheEngineRunning(t *testing.T) {
 	h := newHarness(t)
-	path := filepath.Join(h.home, "state", "vinted-cli", "throttle.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	until := time.Now().Add(6 * time.Hour).UTC().Format(time.RFC3339)
-	st := `{"sites":{"127.0.0.2:1":{"blocked_until":"` + until + `","block_cause":"test"}}}`
-	if err := os.WriteFile(path, []byte(st), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h.setCooldown("127.0.0.2:1")
 	h.login()
 	if until := h.pausedUntil(); until != nil {
 		t.Fatalf("engine paused until %v for another site's cooldown", until)
@@ -130,28 +137,58 @@ func (h *harness) engineRunning() bool {
 	return decode[map[string]any](h.t, h.must("", "auth", "service", "status").stdout)["running"] == true
 }
 
-// The engine renews due sessions the moment it starts, before a pause can
-// reach it, so during a cooldown a stopped engine stays stopped. Clearing the
-// cooldown still works, and the next command starts it again.
-func TestCooldownKeepsAStoppedEngineStopped(t *testing.T) {
+// startEngine starts the shared engine the way another CLI does, which knows
+// nothing of Vinted's cooldowns.
+func (h *harness) startEngine() {
+	h.t.Helper()
+	if out, err := exec.Command(filepath.Join(h.engineDir(), "bin", "galleton"), "up", "--dir", h.engineDir()).CombinedOutput(); err != nil {
+		h.t.Fatalf("galleton up: %v: %s", err, out)
+	}
+}
+
+// The engine renews due sessions the moment it starts, and any program can
+// start it. A block seen while it is stopped must already hold then.
+func TestBlockHoldsAStoppedEngine(t *testing.T) {
 	h := newHarness(t)
+	h.fake.setTokenLife(2 * time.Second)
 	h.login()
-	h.fake.setBlock("/api/v2/users/current", datadomeBlock(t))
-	if r := h.run("", "me", "show"); r.code != 5 {
-		t.Fatalf("blocked me show: exit %d\n%s", r.code, r.stderr)
+	h.stopEngine()
+	time.Sleep(2 * time.Second) // The session is due now.
+	renewals := h.fake.refreshCount()
+	h.fake.setBlock("/catalog", datadomeBlock(t))
+	if r := h.run("", "search", "nike"); r.code != 5 || strings.Contains(r.stderr, "could not be paused") {
+		t.Fatalf("blocked search: exit %d\n%s", r.code, r.stderr)
 	}
 	h.fake.setBlock("", nil)
-	h.must("", "auth", "service", "stop")
-	if r := h.run("", "me", "show"); r.code != 5 {
-		t.Fatalf("me show during the cooldown: exit %d\n%s", r.code, r.stderr)
+	h.startEngine()
+	if until := h.pausedUntil(); until == nil || time.Until(*until) < 5*time.Hour {
+		t.Fatalf("engine pause %v, want about 6h", until)
 	}
-	if h.engineRunning() {
-		t.Fatal("a command started the session engine during a cooldown")
+	time.Sleep(time.Second)
+	if n := h.fake.refreshCount(); n != renewals {
+		t.Fatalf("the engine renewed %d time(s) during the cooldown", n-renewals)
 	}
 	h.must("", "cooldown", "clear", "--yes")
 	h.must("", "me", "show")
-	if !h.engineRunning() {
-		t.Fatal("the session engine did not start after the cooldown was cleared")
+}
+
+// A cooldown the engine does not know of, as after a failed pause, reaches it
+// before a command starts it.
+func TestCooldownIsCarriedBeforeTheEngineStarts(t *testing.T) {
+	h := newHarness(t)
+	h.fake.setTokenLife(2 * time.Second)
+	h.login()
+	h.stopEngine()
+	time.Sleep(2 * time.Second)
+	renewals := h.fake.refreshCount()
+	h.setCooldown(strings.TrimPrefix(h.fake.srv.URL, "http://"))
+	h.must("", "auth", "service", "enable") // Any command that connects.
+	if until := h.pausedUntil(); until == nil {
+		t.Fatal("the engine started without the running cooldown")
+	}
+	time.Sleep(time.Second)
+	if n := h.fake.refreshCount(); n != renewals {
+		t.Fatalf("the engine renewed %d time(s) during the cooldown", n-renewals)
 	}
 }
 
@@ -160,7 +197,7 @@ func TestCooldownKeepsAStoppedEngineStopped(t *testing.T) {
 func TestBadRequestIntervalKeepsTheEngineStopped(t *testing.T) {
 	h := newHarness(t)
 	h.login()
-	h.must("", "auth", "service", "stop")
+	h.stopEngine()
 	cfg := filepath.Join(h.home, "config", "vinted-cli", "config.toml")
 	if err := os.WriteFile(cfg, []byte("request_interval = \"10ms\"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -173,36 +210,76 @@ func TestBadRequestIntervalKeepsTheEngineStopped(t *testing.T) {
 	}
 }
 
-// One engine, one egress: a command with a different proxy never borrows a
-// running engine that would renew through another route.
+// A session keeps the egress it was saved with: a command with another proxy is
+// refused until the user moves the session.
 func TestEngineRefusesADifferentProxy(t *testing.T) {
 	h := newHarness(t)
 	h.login()
-	t.Setenv("VINTED_PROXY", "socks5h://"+testutil.ClosedAddr(t))
+	proxy, relayed := testutil.ForwardProxy(t)
+	t.Setenv("VINTED_PROXY", proxy.URL)
+	sent := h.fake.requestCount()
 	r := h.run("", "me", "show")
-	if r.code == 0 || !strings.Contains(r.stderr, "different proxy") {
-		t.Fatalf("attached to an engine with another egress: exit %d\n%s", r.code, r.stderr)
+	if r.code == 0 || !strings.Contains(r.stderr, "different proxy") || h.fake.requestCount() != sent {
+		t.Fatalf("used an engine with another egress: exit %d\n%s", r.code, r.stderr)
+	}
+	h.must("", "auth", "refresh", "--change-proxy")
+	h.must("", "me", "show")
+	if got, want := relayed.Load(), int64(h.fake.requestCount()-sent); got != want {
+		t.Fatalf("proxy relayed %d of %d requests", got, want)
+	}
+	// In the config, setting the proxy is the user's change.
+	t.Setenv("VINTED_PROXY", "")
+	h.must("", "config", "set", "proxy", proxy.URL)
+	h.must("", "me", "show")
+	h.must("", "config", "set", "proxy", "")
+	before := relayed.Load()
+	h.must("", "me", "show")
+	if relayed.Load() != before {
+		t.Fatal("the session still uses the proxy that was removed from the config")
 	}
 }
 
-func TestAuthServiceStatusAndStop(t *testing.T) {
+func TestAuthServiceStatus(t *testing.T) {
 	h := newHarness(t)
-	st := decode[map[string]any](t, h.must("", "auth", "service", "status").stdout)
-	if st["running"] != false || st["external"] != false {
-		t.Fatalf("status before any login %v", st)
+	if h.engineRunning() {
+		t.Fatal("running before any login")
 	}
 	h.login()
-	if st := decode[map[string]any](t, h.must("", "auth", "service", "status").stdout); st["running"] != true {
-		t.Fatalf("status after login %v", st)
+	if !h.engineRunning() {
+		t.Fatal("not running after a login")
 	}
-	if out := decode[map[string]any](t, h.must("", "auth", "service", "stop").stdout); out["stopped"] != true {
-		t.Fatalf("stop %v", out)
-	}
-	if st := decode[map[string]any](t, h.must("", "auth", "service", "status").stdout); st["running"] != false {
-		t.Fatalf("status after stop %v", st)
+	h.stopEngine()
+	if h.engineRunning() {
+		t.Fatal("status started the engine")
 	}
 	// The vault outlives the engine: the next command restarts it.
 	h.must("", "me", "show")
+}
+
+// Only a command that needs the login may download Galleton.
+func TestNothingButALoginSetsTheEngineUp(t *testing.T) {
+	h := newBareHarness(t)
+	for _, args := range [][]string{
+		{"--version"}, {"--help"}, {"auth", "status"}, {"auth", "status", "--check"}, {"auth", "logout"}, {"search", "pixel"},
+		{"auth", "service", "status"}, {"auth", "service", "disable"}, {"cooldown", "clear", "--yes"}, {"config", "set", "proxy", ""}, {"watch", "check"},
+	} {
+		h.must("", args...)
+	}
+	// A saved login whose engine is gone is no login, and nothing to delete.
+	creds := "[profiles.default]\ngalleton_id = 'vinted-gone'\nuser_id = 1\nlogin = 'x'\n"
+	if err := os.WriteFile(h.credentialsFile(), []byte(creds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := decode[map[string]any](t, h.must("", "auth", "status").stdout); st["logged_in"] != false {
+		t.Fatalf("status without an engine: %v", st)
+	}
+	if r := h.run("", "me", "show"); r.code != 3 || !strings.Contains(r.stderr, "auth login") {
+		t.Fatalf("me show without an engine: exit %d\n%s", r.code, r.stderr)
+	}
+	h.must("", "auth", "logout")
+	if _, err := os.Stat(h.engineDir()); !os.IsNotExist(err) {
+		t.Fatalf("a command set Galleton up: %v", err)
+	}
 }
 
 // A new login is imported beside the current session and replaces it only
@@ -297,29 +374,8 @@ func TestEngineRenewalChallengeServedWith200IsABlock(t *testing.T) {
 	}
 }
 
-// A renewal block that no command saw (the engine's own scheduler hit it)
-// still starts the shared cooldown while `auth service run` watches it.
-func TestAuthServiceRunReportsAnEngineRenewalBlock(t *testing.T) {
-	h := newHarness(t)
-	h.login()
-	h.fake.setBlock("/web/api/auth/refresh", datadomeBlock(t))
-	if r := h.run("", "auth", "refresh"); r.code != 5 {
-		t.Fatalf("blocked renewal: exit %d\n%s", r.code, r.stderr)
-	}
-	// Forget the cooldown the command recorded: the engine still holds the
-	// session in its blocked back-off, as after a scheduled renewal.
-	h.must("", "cooldown", "clear", "--yes")
-	stop := make(chan struct{})
-	t.Cleanup(cli.UseServiceLoop(50*time.Millisecond, stop))
-	time.AfterFunc(time.Second, func() { close(stop) })
-	h.must("", "auth", "service", "run")
-	if cd := decode[map[string]any](t, h.must("", "cooldown").stdout); cd["blocked"] != true {
-		t.Fatalf("auth service run did not record the engine's renewal block: %v", cd)
-	}
-}
-
 // The session keepalive of a scheduled `watch check` reports a renewal block
-// the engine hit on its own, like `auth service run` does.
+// that no command saw, because the engine's own scheduler hit it.
 func TestWatchKeepaliveReportsAnEngineRenewalBlock(t *testing.T) {
 	h := newHarness(t)
 	h.login()
@@ -347,7 +403,7 @@ func TestMCPServerReportsAnEngineRenewalBlock(t *testing.T) {
 		t.Fatalf("blocked renewal: exit %d\n%s", r.code, r.stderr)
 	}
 	h.must("", "cooldown", "clear", "--yes")
-	t.Cleanup(cli.UseServiceLoop(50*time.Millisecond, nil))
+	t.Cleanup(cli.UseEngineCheckTick(50 * time.Millisecond))
 	s := h.mcpServer()
 	deadline := time.Now().Add(30 * time.Second)
 	// Only the server runs a command now: read the state files directly.
@@ -358,47 +414,6 @@ func TestMCPServerReportsAnEngineRenewalBlock(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	s.close()
-}
-
-// `auth service run` started during a cooldown waits for it to end instead
-// of exiting, then starts the engine.
-func TestAuthServiceRunWaitsOutACooldown(t *testing.T) {
-	h := newHarness(t)
-	h.login()
-	h.fake.setBlock("/api/v2/users/current", datadomeBlock(t))
-	if r := h.run("", "me", "show"); r.code != 5 {
-		t.Fatalf("blocked me show: exit %d\n%s", r.code, r.stderr)
-	}
-	h.fake.setBlock("", nil)
-	h.must("", "auth", "service", "stop")
-	stop := make(chan struct{})
-	t.Cleanup(cli.UseServiceLoop(50*time.Millisecond, stop))
-	done := make(chan result, 1)
-	go func() { done <- h.run("", "auth", "service", "run") }()
-	time.Sleep(500 * time.Millisecond)
-	select {
-	case r := <-done:
-		t.Fatalf("auth service run exited during the cooldown: exit %d\n%s", r.code, r.stderr)
-	default:
-	}
-	// The service command is running: check the files, not other commands.
-	if h.engineUp() {
-		t.Fatal("auth service run started the engine during a cooldown")
-	}
-	if err := os.Remove(filepath.Join(h.home, "state", "vinted-cli", "throttle.json")); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(60 * time.Second)
-	for !h.engineUp() {
-		if time.Now().After(deadline) {
-			t.Fatal("auth service run did not start the engine after the cooldown")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	close(stop)
-	if r := <-done; r.code != 0 {
-		t.Fatalf("auth service run: exit %d\n%s", r.code, r.stderr)
-	}
 }
 
 // A block seen by a logged-out profile still pauses the running engine,

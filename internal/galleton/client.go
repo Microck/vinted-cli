@@ -1,5 +1,6 @@
-// Package galleton integrates the official Go SDK with vinted-cli's lifecycle.
-// Cookie renewal and storage are exclusively implemented by the pinned daemon.
+// Package galleton connects vinted-cli to Galleton, the daemon that keeps the
+// logins of all of the user's programs. Cookie storage and renewal happen only
+// there.
 package galleton
 
 import (
@@ -7,26 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"os"
-	"path/filepath"
-	"sync"
 	"time"
 
 	sdk "github.com/Microck/galleton/client"
 )
 
-const DefaultURL = "http://127.0.0.1:8766"
-
-// Configured selects an externally managed daemon. The default needs no settings.
-func Configured() bool {
-	return os.Getenv("VINTED_GALLETON_DIR") != "" || os.Getenv("VINTED_GALLETON_URL") != "" || os.Getenv("VINTED_GALLETON_TOKEN_FILE") != ""
-}
-
 type Client struct {
-	sdk       *sdk.Client
-	closeOnce sync.Once
-	release   func()
+	sdk *sdk.Client
 }
 
 // Error retains classification but never includes an upstream message or body.
@@ -92,42 +80,6 @@ type Credentials = sdk.Credentials
 // reaches it: the daemon keeps the cookies.
 type Response = sdk.Response
 
-// FromEnv is the advanced external-daemon path. It never installs or starts it.
-func FromEnv() (*Client, error) {
-	file := os.Getenv("VINTED_GALLETON_TOKEN_FILE")
-	if file == "" {
-		dir := os.Getenv("VINTED_GALLETON_DIR")
-		if dir == "" {
-			base, err := os.UserConfigDir()
-			if err != nil {
-				return nil, errors.New("cannot locate the external Galleton token")
-			}
-			dir = filepath.Join(base, "galleton")
-		}
-		file = filepath.Join(dir, "api.token")
-	}
-	token, err := readRegular(file, 4096)
-	if err != nil {
-		return nil, errors.New("cannot read the external Galleton api.token")
-	}
-	return New(os.Getenv("VINTED_GALLETON_URL"), string(token))
-}
-
-func New(base, token string) (*Client, error) {
-	if base == "" {
-		base = DefaultURL
-	}
-	u, err := url.Parse(base)
-	if err != nil || u.ForceQuery {
-		return nil, errors.New("galleton URL must be a plain loopback HTTP origin")
-	}
-	client, err := sdk.New(base, token)
-	if err != nil {
-		return nil, errors.New("galleton requires a literal loopback HTTP origin and a nonempty single-line API token")
-	}
-	return &Client{sdk: client}, nil
-}
-
 func safeError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -147,13 +99,6 @@ func safeError(ctx context.Context, err error) error {
 		return out
 	}
 	return errors.New("galleton could not complete the operation; it may already have completed. Run `vinted auth service status` before retrying")
-}
-func (c *Client) Close() {
-	c.closeOnce.Do(func() {
-		if c.release != nil {
-			c.release()
-		}
-	})
 }
 func (c *Client) Connect(ctx context.Context, id string, in Credentials) (Metadata, error) {
 	out, err := c.sdk.Connect(ctx, id, in)
@@ -199,10 +144,12 @@ func (c *Client) Request(ctx context.Context, id, method, rawURL string, headers
 // Pause stops managed requests and renewals of a provider for d (clamped to
 // the daemon's 1 s to 24 h). It only ever extends an existing pause.
 func (c *Client) Pause(ctx context.Context, provider string, d time.Duration) error {
-	seconds := int((d + time.Second - 1) / time.Second)
-	seconds = min(max(seconds, 1), 86400)
-	_, err := c.sdk.Pause(ctx, provider, seconds)
+	_, err := c.sdk.Pause(ctx, provider, pauseSeconds(d))
 	return safeError(ctx, err)
+}
+
+func pauseSeconds(d time.Duration) int {
+	return min(max(int((d+time.Second-1)/time.Second), 1), 86400)
 }
 
 // Resume clears a provider pause.
@@ -217,11 +164,4 @@ func (c *Client) Forget(ctx context.Context, id string) error {
 		return nil
 	}
 	return err
-}
-func (c *Client) Shutdown(ctx context.Context) error { return safeError(ctx, c.sdk.Shutdown(ctx)) }
-
-// Ping is a read-only liveness check; it does not acquire or refresh credentials.
-func (c *Client) Ping(ctx context.Context) error {
-	_, err := c.sdk.List(ctx)
-	return safeError(ctx, err)
 }
