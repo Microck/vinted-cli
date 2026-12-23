@@ -31,7 +31,8 @@ type fakeVinted struct {
 	wardrobe  map[string]any
 	revoked   bool // the refresh token no longer works
 	refreshes int
-	refresh   string // the one refresh token the server accepts next
+	life      time.Duration // of a renewed access token; an hour if zero
+	refresh   string        // the one refresh token the server accepts next
 	toggles   []string
 	replies   []string
 	access    string // the logged-in access token currently accepted
@@ -63,6 +64,13 @@ func (f *fakeVinted) setBlock(path string, b *fakeBlock) {
 func (f *fakeVinted) setExtraCookies(path string, lines ...string) {
 	f.mu.Lock()
 	f.extraCookies, f.extraCookiesPath = lines, path
+	f.mu.Unlock()
+}
+
+// setTokenLife shortens the access tokens of later renewals.
+func (f *fakeVinted) setTokenLife(d time.Duration) {
+	f.mu.Lock()
+	f.life = d
 	f.mu.Unlock()
 }
 
@@ -282,16 +290,20 @@ func (f *fakeVinted) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"code":100,"message":"invalid refresh token"}`))
 			return
 		}
-		tok := jwt(fakeUserID, time.Now().Add(time.Hour))
+		life := f.life
+		if life == 0 {
+			life = time.Hour
+		}
+		tok := jwt(fakeUserID, time.Now().Add(life))
 		f.refreshes++
 		f.access = tok
 		f.refresh = fmt.Sprintf("%s-%d", fakeRefresh, f.refreshes)
 		refresh := f.refresh
 		f.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: "access_token_web", Value: tok, Path: "/", MaxAge: 3600})
+		http.SetCookie(w, &http.Cookie{Name: "access_token_web", Value: tok, Path: "/", MaxAge: int(life.Seconds())})
 		http.SetCookie(w, &http.Cookie{Name: "refresh_token_web", Value: refresh, Path: "/", HttpOnly: true, MaxAge: 7 * 86400})
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tok, "refresh_token": refresh, "expires_in": 3600, "created_at": time.Now().Unix()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tok, "refresh_token": refresh, "expires_in": int(life.Seconds()), "created_at": time.Now().Unix()})
 	case path == "/catalog":
 		html("catalog.html")
 	case strings.HasPrefix(path, "/items/"):

@@ -51,11 +51,8 @@ func TestConnectReadsStoredProtocolClassification(t *testing.T) {
 		fmt.Fprint(w, `{"id":"test","status":"protocol_error","error":{"code":"protocol_error","message":"The adapter requires a valid Set-Cookie renewal response."}}`)
 	}))
 	defer s.Close()
-	c, err := New(s.URL, "local-token")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = c.Connect(context.Background(), "test", Credentials{Provider: "vinted"})
+	c := newClient(t, s.URL)
+	_, err := c.Connect(context.Background(), "test", Credentials{Provider: "vinted"})
 	got, ok := err.(*Error)
 	if !ok || got.Status != http.StatusBadGateway || got.Diagnostic != "missing_set_cookie" {
 		t.Fatalf("unexpected result: %#v", err)
@@ -100,11 +97,8 @@ func TestRefreshReadsStoredProtocolClassification(t *testing.T) {
 				fmt.Fprint(w, tc.stored)
 			}))
 			defer s.Close()
-			c, err := New(s.URL, "local-token")
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = c.Refresh(context.Background(), "test")
+			c := newClient(t, s.URL)
+			_, err := c.Refresh(context.Background(), "test")
 			got, ok := err.(*Error)
 			if !ok || got.Status != http.StatusBadGateway || got.Code != tc.wantCode || got.Diagnostic != tc.wantDiagnostic || strings.Contains(err.Error(), "SECRET-UNTRUSTED") {
 				t.Fatalf("unexpected result: %#v", err)

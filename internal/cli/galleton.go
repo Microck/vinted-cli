@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/Microck/vinted-cli/internal/config"
 	"github.com/Microck/vinted-cli/internal/galleton"
 	"github.com/Microck/vinted-cli/internal/output"
+	"github.com/Microck/vinted-cli/internal/throttle"
 	"github.com/Microck/vinted-cli/internal/vinted"
 )
 
@@ -39,6 +42,9 @@ type managedAccount struct {
 func (m *managedAccount) client(ctx context.Context) (*galleton.Client, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.app.engineSaved() {
+		return nil, &vinted.Error{Kind: vinted.KindAuth, Msg: fmt.Sprintf("the session of profile %q is no longer on this machine. Run `vinted auth login`", m.app.Profile)}
+	}
 	c, err := m.app.galletonClient(ctx)
 	if err != nil {
 		return nil, managedError(err)
@@ -118,56 +124,24 @@ func (m *managedAccount) engineError(ctx context.Context, err error) error {
 	return e
 }
 
-// sessionsClient is the engine to pause or resume for the site: this
-// invocation's lease when it has one or a logged-in profile, else an engine
-// that is already running (none is started just for this). nil when none.
-func (a *App) sessionsClient(ctx context.Context) (*galleton.Client, error) {
-	if a.sessionClient != nil {
-		return a.sessionClient, nil
-	}
-	if a.Account != nil {
-		c, err := a.galletonClient(ctx)
-		var held *engineHeldError
-		if errors.As(err, &held) {
-			// Not running and kept stopped by a cooldown: nothing to pause or resume.
-			return nil, nil
-		}
-		if err != nil {
-			return nil, managedError(err)
-		}
-		return c, nil
-	}
-	if galleton.Configured() {
-		c, err := galleton.FromEnv()
-		if err != nil {
-			return nil, err
-		}
-		return c, nil
-	}
-	return galleton.IfRunning(ctx, a.sessionDir())
-}
-
-// pauseSessions pauses the engine's provider for this site after a block,
-// for every profile. An engine started later sees the cooldown in
-// galletonClient; without any engine there is nothing to pause.
+// pauseSessions pauses the session engine for this site after a block, for
+// every profile, whether the engine runs or not and whether this profile is
+// logged in or not. The engine is shared, so another program may start it.
 func (a *App) pauseSessions(ctx context.Context, d time.Duration) error {
-	c, err := a.sessionsClient(ctx)
-	if err != nil || c == nil {
+	dir, err := galleton.Dir()
+	if err != nil {
 		return err
 	}
-	if err := c.Pause(ctx, vinted.Provider(a.Client.Base), d); err != nil {
-		return managedError(err)
-	}
-	return nil
+	return galleton.Hold(ctx, dir, vinted.Provider(a.Client.Base), d)
 }
 
 // resumeSessions lifts the engine's pause on this site, for every profile.
 func (a *App) resumeSessions(ctx context.Context) error {
-	c, err := a.sessionsClient(ctx)
-	if err != nil || c == nil {
+	dir, err := galleton.Dir()
+	if err != nil {
 		return err
 	}
-	if err := c.Resume(ctx, vinted.Provider(a.Client.Base)); err != nil {
+	if err := galleton.Unpause(ctx, dir, vinted.Provider(a.Client.Base)); err != nil {
 		return managedError(err)
 	}
 	return nil
@@ -233,6 +207,10 @@ func managedError(err error) error {
 	case apiErr.Code == "configuration_error":
 		e.Kind = vinted.KindAuth
 		e.Msg = "the session was imported under a different session engine configuration for this site. Run `vinted auth login` again"
+	case apiErr.Code == "provider_conflict":
+		e.Kind = vinted.KindUsage
+		e.Msg = "the saved session of this site uses a different proxy or site address, so nothing was sent. Run the command with the same VINTED_PROXY or config proxy, or move the session to the current one with `vinted auth refresh --change-proxy`"
+		e.Suggest = []string{"vinted auth refresh --change-proxy"}
 	case apiErr.Code == "upstream_request_failed":
 		e.Msg = "the request reached vinted, or may have, but no answer came back. It was not retried, because it may have taken effect; check before running it again"
 	case apiErr.Code == "body_too_large" || apiErr.Code == "response_too_large":
@@ -250,10 +228,10 @@ func managedError(err error) error {
 	return e
 }
 
-// newSessionID names one login's daemon session: namespaced by credentials
-// file and profile, so separate CLI homes sharing an external daemon never
-// collide and arbitrary profile names stay valid IDs, plus a random part, so
-// a new login never overwrites the session it is meant to replace.
+// newSessionID names one login's session in the engine all of the user's
+// programs share: the provider name, then the credentials file and profile, so
+// separate CLI homes never collide and any profile name gives a valid ID, plus
+// a random part, so a new login never overwrites the session it replaces.
 func (a *App) newSessionID(profile string) (string, error) {
 	path, err := filepath.Abs(a.Paths.CredentialsFile)
 	if err != nil {
@@ -267,174 +245,232 @@ func (a *App) newSessionID(profile string) (string, error) {
 	return fmt.Sprintf("vinted-%x-%x", sum[:20], nonce), nil
 }
 
-// sessionDir holds the bundled daemon's encrypted vault, next to credentials.toml.
-func (a *App) sessionDir() string {
+// privateEngineDir is where vinted-cli 0.5 and older ran an engine of its own.
+func (a *App) privateEngineDir() string {
 	return filepath.Join(filepath.Dir(a.Paths.CredentialsFile), "galleton")
 }
 
-// engineSetup is the daemon configuration this invocation needs: the
-// adapter for every Vinted site (and VINTED_BASE_URL's), and the proxy all
-// renewals and account requests must leave through.
-func (a *App) engineSetup() (galleton.Setup, error) {
+// hasPrivateEngine reports whether its logins still have to move. A daemon the
+// user chose with VINTED_GALLETON_DIR never had them.
+func (a *App) hasPrivateEngine() bool {
+	_, err := os.Stat(a.privateEngineDir())
+	return err == nil && !galleton.OwnDir()
+}
+
+// engineSaved reports whether a saved session can exist at all. Without an
+// engine there is none, and looking for it must not download one.
+func (a *App) engineSaved() bool {
+	dir, err := galleton.Dir()
+	return err == nil && (galleton.Installed(dir) || a.hasPrivateEngine())
+}
+
+// engineProxy is the one proxy that everything sent to the site at base goes
+// through, "" for a direct connection.
+func (a *App) engineProxy(base string) (string, error) {
 	if a.proxyErr != nil {
-		return galleton.Setup{}, a.proxyErr
+		return "", a.proxyErr
+	}
+	if a.proxyURL != "" {
+		return a.proxyURL, nil
+	}
+	// Without a configured proxy the guest requests follow HTTPS_PROXY and
+	// friends (Go's default transport); the engine ignores its environment, so
+	// hand it the proxy they pick, and refuse when NO_PROXY splits the site
+	// from its gateway.
+	return envProxy(vinted.Origins(base))
+}
+
+// engineProvider is what the engine has to know about the site at base: where
+// its cookies may go, how to renew them, and its proxy.
+func (a *App) engineProvider(base string) (json.RawMessage, error) {
+	proxy, err := a.engineProxy(base)
+	if err != nil {
+		return nil, err
 	}
 	// A bad request_interval stops every request; the engine's renewals too.
 	if err := a.Gate.Err(); err != nil {
-		return galleton.Setup{}, err
+		return nil, err
 	}
-	proxy := a.proxyURL
-	if proxy == "" {
-		// Without a configured proxy the guest requests follow HTTPS_PROXY
-		// and friends (Go's default transport); the engine ignores its
-		// environment and has one route for every site it serves, so hand it
-		// the proxy the environment picks for all of their origins, and
-		// refuse when NO_PROXY splits them.
-		var err error
-		if proxy, err = envProxy(vinted.AllOrigins(a.Client.Base)); err != nil {
-			return galleton.Setup{}, err
-		}
-	}
-	env := ""
-	if proxy != "" {
-		env = galleton.ProxyEnv
-	}
-	adapter, err := vinted.Adapter(a.Client.Base, env, a.Gate.Interval())
-	if err != nil {
-		return galleton.Setup{}, err
-	}
-	return galleton.Setup{Adapter: adapter, Proxy: proxy}, nil
+	return vinted.ProviderConfig(base, proxy, a.Gate.Interval(), throttle.Cooldown)
 }
 
+// profileSite is the site of a profile.
+func (a *App) profileSite(name string) string {
+	if d := a.Cfg.Profiles[name].Domain; name != a.Profile && os.Getenv("VINTED_BASE_URL") == "" {
+		if d == "" {
+			return vinted.DefaultBase
+		}
+		return "https://" + d
+	}
+	return a.Client.Base
+}
+
+// profileSites are the sites of every profile with a saved session, the
+// current one first.
+func (a *App) profileSites() []string {
+	sites := []string{a.Client.Base}
+	for name, s := range a.Creds.Profiles {
+		if base := a.profileSite(name); s.GalletonID != "" && !slices.Contains(sites, base) {
+			sites = append(sites, base)
+		}
+	}
+	return sites
+}
+
+// movableSites adds to sites, which a command is about to use, the ones whose
+// logins can move out of the old engine with it. Galleton does not compare
+// proxies when it takes sessions over, so that happens here: a login must not
+// reach Vinted from another address because the update's first command ran
+// without its proxy. A site in sites is refused then, unless the user changes
+// the proxy; the login of any other site stays until it is used.
+func (a *App) movableSites(sites []string, changeProxy bool) ([]string, error) {
+	old := a.privateEngineDir()
+	out := slices.Clone(sites)
+	for name, s := range a.Creds.Profiles {
+		base := a.profileSite(name)
+		wanted := slices.Contains(sites, base)
+		if wanted && changeProxy || !galleton.HasPrivateSession(old, s.GalletonID) {
+			continue
+		}
+		proxy, err := a.engineProxy(base)
+		if err == nil && !galleton.PrivateRoute(old, proxy) {
+			err = &vinted.Error{Kind: vinted.KindUsage, Suggest: []string{"vinted auth refresh --change-proxy"},
+				Msg: "the previous vinted-cli used this login with a proxy setting that differs from the current one or can no longer be compared, so nothing was sent. Set the VINTED_PROXY or config proxy this login is meant to use, or none for a direct connection, and confirm it once with `vinted auth refresh --change-proxy`"}
+		}
+		if err != nil && wanted {
+			return nil, err
+		}
+		if err == nil && !slices.Contains(out, base) {
+			out = append(out, base)
+		}
+	}
+	return out, nil
+}
+
+// galletonClient is this invocation's connection to the session engine.
 func (a *App) galletonClient(ctx context.Context) (*galleton.Client, error) {
 	if a.sessionClient != nil {
 		return a.sessionClient, nil
 	}
-	if galleton.Configured() {
-		c, err := galleton.FromEnv()
-		if err != nil {
-			return nil, err
-		}
-		if err := a.carryCooldown(ctx, c); err != nil {
-			c.Close()
-			return nil, err
-		}
-		a.dropPending(ctx, c)
-		a.sessionClient = c
-		return c, nil
-	}
-	c, err := a.openEngine(ctx, a.sessionDir())
+	c, err := a.openEngine(ctx, []string{a.Client.Base}, a.changeProxy)
 	if err != nil {
 		return nil, err
 	}
+	a.dropPending(ctx, c)
 	a.sessionClient = c
 	return c, nil
 }
 
-// openEngine attaches to the engine in dir, starting it if needed, and
-// pauses it for any running cooldown. During a cooldown it is only attached
-// to, never started. A start begins with every provider held, which
-// releaseLaunchHold ends under the startup lock, so a block another process
-// records while the engine starts holds it too.
-func (a *App) openEngine(ctx context.Context, dir string) (*galleton.Client, error) {
-	setup, err := a.engineSetup()
+// openEngine connects to the engine, which it installs and starts if needed,
+// and registers the providers of sites. Every running cooldown is a saved pause
+// before the engine can start, because it renews due sessions at once. That
+// happens under the cooldown lock: a block that another process records is
+// either seen here, or recorded (and paused) after the engine is up.
+func (a *App) openEngine(ctx context.Context, sites []string, changeProxy bool) (*galleton.Client, error) {
+	dir, err := galleton.Dir()
 	if err != nil {
 		return nil, err
 	}
-	// Checked at the last moment before a start, so a block recorded by
-	// another process while this one was getting ready still holds it.
-	setup.MayLaunch = func() error {
-		pauses, err := a.enginePauses()
-		if err != nil {
-			return err
+	moving := a.hasPrivateEngine()
+	if moving {
+		if sites, err = a.movableSites(sites, changeProxy); err != nil {
+			return nil, err
 		}
-		if len(pauses) > 0 {
-			return &engineHeldError{&vinted.Error{Kind: vinted.KindBlocked, Msg: "a cooldown is running, so the session engine stays stopped until it ends. Check `vinted cooldown status`"}}
+	}
+	var providers []json.RawMessage
+	for _, base := range sites {
+		p, err := a.engineProvider(base)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, p)
+	}
+	var c *galleton.Client
+	open := func() (err error) {
+		c, err = galleton.Open(ctx, dir, providers, changeProxy)
+		return err
+	}
+	hold := func(blocked map[string]time.Time) error {
+		for provider, d := range a.pausesFor(blocked) {
+			if err := galleton.Hold(ctx, dir, provider, d); err != nil {
+				return fmt.Errorf("could not pause the session engine for the cooldown on %s: %w", provider, err)
+			}
 		}
 		return nil
 	}
-	setup.Launched = func(c *galleton.Client) error { return a.releaseLaunchHold(ctx, c, setup.Adapter) }
-	c, err := galleton.Open(ctx, dir, setup)
+	fresh := !galleton.Installed(dir)
+	if fresh {
+		// Nothing is saved there that could renew, and the download must not
+		// keep other commands waiting for the lock.
+		if err := open(); err != nil {
+			return nil, err
+		}
+	}
+	err = a.Gate.HoldCooldowns(ctx, func(blocked map[string]time.Time) error {
+		if !fresh {
+			if err := hold(blocked); err != nil {
+				return err
+			}
+			if err := open(); err != nil {
+				return err
+			}
+		}
+		// Again for a site that was only registered now: its pause must be
+		// there before its first session is.
+		return hold(blocked)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := a.carryCooldown(ctx, c); err != nil {
-		c.Close()
-		return nil, err
+	if moving {
+		if err := a.movePrivateEngine(ctx, c, dir); err != nil {
+			return nil, err
+		}
 	}
-	a.dropPending(ctx, c)
 	return c, nil
 }
 
-// releaseLaunchHold ends the pause a freshly started engine begins with:
-// providers a cooldown covers stay paused for it, the rest resume. It runs
-// under the startup lock, after the engine is up, and reads the cooldowns and
-// resumes while it holds the cooldown state lock. A command that records a
-// block writes the cooldown under that lock before it pauses the engine, so
-// its block is either seen here or written, and paused, only after this.
-// Sessions logout queued for deletion, including ones another command queued
-// since this one started, go first, while nothing renews. It fails closed: on
-// an error the hold lapses on its own.
-func (a *App) releaseLaunchHold(ctx context.Context, c *galleton.Client, adapter []byte) error {
-	names, err := galleton.ProviderNames(adapter)
-	if err != nil {
-		return err
+// movePrivateEngine brings the logins of vinted-cli 0.5 and older into the
+// shared engine. See galleton.AdoptPrivate, which says when to remove this.
+func (a *App) movePrivateEngine(ctx context.Context, c *galleton.Client, dir string) error {
+	old := a.privateEngineDir()
+	// First its service, or that starts the old engine again.
+	serr := retireOldService(ctx, old, func() error { return galleton.InstallService(ctx, dir) })
+	if serr != nil {
+		fmt.Fprintf(a.Stderr, "vinted: background renewal could not be moved to the shared session engine yet (%v). The next command tries again; `vinted auth service disable` turns it off\n", serr)
 	}
-	a.reloadPending()
-	a.dropPending(ctx, c)
-	return a.Gate.HoldCooldowns(ctx, func(blocked map[string]time.Time) error {
-		pauses := a.pausesFor(blocked)
-		for _, name := range names {
-			if d, ok := pauses[name]; ok {
-				err = c.Pause(ctx, name, d)
-			} else {
-				err = c.Resume(ctx, name)
-			}
-			if err != nil {
-				return fmt.Errorf("could not release the session engine's start hold on %s: %w", name, managedError(err))
-			}
+	// From the file and under its lock, not from a.Creds: another command may have
+	// saved a login since this one started, for example during the download.
+	used := func() (ids []string, unlock func(), err error) {
+		if unlock, err = config.LockCredentials(ctx, a.Paths.CredentialsFile); err != nil {
+			return nil, nil, err
 		}
-		return nil
-	})
-}
-
-// reloadPending adds sessions other commands queued for deletion since this
-// one read credentials.toml, as if it had read them then.
-func (a *App) reloadPending() {
-	disk, err := config.LoadCredentials(a.Paths.CredentialsFile)
-	if err != nil {
-		fmt.Fprintf(a.Stderr, "vinted: could not read the logged-out sessions left to remove: %v\n", err)
-		return
-	}
-	for _, id := range disk.Forget {
-		// One this command already deleted is in loadedCreds only.
-		if !slices.Contains(a.Creds.Forget, id) && !slices.Contains(a.loadedCreds.Forget, id) {
-			a.Creds.Forget = append(a.Creds.Forget, id)
-			a.loadedCreds.Forget = append(a.loadedCreds.Forget, id)
+		creds, err := config.LoadCredentials(a.Paths.CredentialsFile)
+		if err != nil {
+			unlock()
+			return nil, nil, err
 		}
+		for _, s := range creds.Profiles {
+			ids = append(ids, s.GalletonID)
+		}
+		return ids, unlock, nil
 	}
-}
-
-// engineHeldError is openEngine refusing to start the engine during a
-// cooldown.
-type engineHeldError struct{ err *vinted.Error }
-
-func (e *engineHeldError) Error() string { return e.err.Error() }
-func (e *engineHeldError) Unwrap() error { return e.err }
-
-// enginePauses is how long each engine provider must stay paused for the
-// cooldowns that are running.
-func (a *App) enginePauses() (map[string]time.Duration, error) {
-	// Every site's cooldown, not only this profile's: the engine renews the
-	// sessions of all profiles.
-	blocked, err := a.Gate.Cooldowns()
+	kept, err := galleton.AdoptPrivate(ctx, c, old, used)
+	if err == nil && len(kept) == 0 && serr == nil {
+		err = os.RemoveAll(old)
+	}
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("the saved login could not be moved to the shared session engine. It is still in %s, and the next command tries again: %w", old, err)
 	}
-	return a.pausesFor(blocked), nil
+	if len(kept) > 0 {
+		fmt.Fprintf(a.Stderr, "vinted: these saved logins could not move to the shared session engine yet and stay in %s: %s. Use their profile, or run `vinted auth login` for it\n", old, strings.Join(kept, ", "))
+	}
+	return nil
 }
 
-// pausesFor maps running cooldowns by host to engine provider pauses.
+// pausesFor maps running cooldowns by host to engine provider pauses. Every
+// site's cooldown counts, not only this profile's: the engine renews the
+// sessions of all profiles.
 func (a *App) pausesFor(blocked map[string]time.Time) map[string]time.Duration {
 	current := ""
 	if u, err := url.Parse(a.Client.Base); err == nil {
@@ -459,22 +495,6 @@ func (a *App) pausesFor(blocked map[string]time.Time) map[string]time.Duration {
 	return pauses
 }
 
-// carryCooldown pauses an attached engine for the rest of any running
-// cooldown, in case the block was seen while it did not watch. It fails
-// closed: an unreadable cooldown or a failed pause keeps the engine unused.
-func (a *App) carryCooldown(ctx context.Context, c *galleton.Client) error {
-	pauses, err := a.enginePauses()
-	if err != nil {
-		return err
-	}
-	for provider, d := range pauses {
-		if err := c.Pause(ctx, provider, d); err != nil {
-			return fmt.Errorf("could not pause the session engine for the cooldown on %s: %w", provider, managedError(err))
-		}
-	}
-	return nil
-}
-
 // dropProfileSession removes a profile from credentials.toml and then deletes
 // its engine sessions. The file is written first, with the session ids moved
 // to the pending list, so a failed write leaves everything as it was and the
@@ -496,13 +516,11 @@ func (a *App) dropProfileSession(ctx context.Context, profile string) error {
 	if len(a.Creds.Forget) == 0 {
 		return nil
 	}
-	c, err := a.galletonClient(ctx)
-	var held *engineHeldError
-	if errors.As(err, &held) {
-		// A stopped engine renews nothing; the deletion waits for its start.
-		fmt.Fprintf(a.Stderr, "vinted: the session engine stays stopped during the cooldown; it deletes the logged-out session when it next starts\n")
-		return nil
+	if !a.engineSaved() {
+		a.Creds.Forget = nil // They went with the engine that held them.
+		return a.saveCreds()
 	}
+	c, err := a.galletonClient(ctx)
 	if err != nil {
 		return fmt.Errorf("the profile is logged out here, but its session is still in the session engine and is deleted by the next command that reaches it: %w", managedError(err))
 	}
@@ -575,7 +593,7 @@ func envProxy(origins []string) (string, error) {
 			got = p.String()
 		}
 		if i > 0 && got != choice {
-			return "", output.Usagef("NO_PROXY sends %s and %s different ways, but the session engine has one route for every Vinted site. Set VINTED_PROXY, or make NO_PROXY cover all Vinted hosts or none", origins[0], o)
+			return "", output.Usagef("NO_PROXY sends %s and %s different ways, but the session engine has one route per Vinted site. Set VINTED_PROXY, or make NO_PROXY cover both hosts or none", origins[0], o)
 		}
 		choice = got
 	}
@@ -606,6 +624,8 @@ func (a *App) managedLogin(ctx context.Context, export vinted.CookieExport, doma
 	}
 	previous := a.Creds.Profiles[a.Profile].GalletonID
 	pending := append([]string{}, a.Creds.Profiles[a.Profile].Replaced...)
+	// Logging in through another proxy than before is how the user changes it.
+	a.changeProxy = true
 	c, err := a.galletonClient(ctx)
 	if err != nil {
 		return managedError(err)

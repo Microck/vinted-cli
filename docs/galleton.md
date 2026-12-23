@@ -7,26 +7,21 @@ vinted auth login --cookies ~/Downloads/cookies.txt
 vinted me show
 ```
 
-Release binaries contain a pinned [Galleton](https://github.com/Microck/galleton) daemon
-(v0.1.3) for their OS and architecture. It holds the account's cookies in an encrypted vault,
-renews the access token through Vinted's refresh endpoint, keeps the cookies every response
-sets, and sends every account request with them attached. Apart from reading the export during
-`vinted auth login`, the CLI never holds an account cookie, and it never sees a renewed one, so no
-two processes can ever spend the same single-use `refresh_token_web`.
+[Galleton](https://github.com/Microck/galleton) is a daemon that holds the account's cookies in
+an encrypted vault, renews the access token through Vinted's refresh endpoint, keeps the cookies
+every response sets, and sends every account request with them attached. Apart from reading the
+export during `vinted auth login`, the CLI never holds an account cookie, and it never sees a
+renewed one, so no two processes can ever spend the same single-use `refresh_token_web`.
 No separate installation, configuration file, port or environment variable is needed. The
-design record is [ADR 0002](adr/0002-cli-managed-galleton.md).
+design record is [ADR 0003](adr/0003-shared-galleton.md).
 
-## Installation and source builds
+## Setup
 
-The shell installer, Homebrew, Scoop, npm and AUR all ship the same self-contained release
-binary. `make build` and `make install` embed the engine too. GoReleaser builds it for Linux,
-macOS and Windows on amd64 and arm64 before embedding the matching one in each release.
-
-A plain `go install github.com/Microck/vinted-cli/cmd/vinted@VERSION` cannot run the bundle
-generator. On its first logged-in use it builds and caches the same pinned module with the Go
-toolchain it was installed with, after checking both module checksums, so it needs module
-download access once. No executable is ever fetched from `latest`, `PATH` or a URL. The pin
-and checksums live in `internal/galleton/bundle/version.go`.
+There is one Galleton per user, shared by every CLI that uses it. The first `vinted auth login`
+downloads the release named in `internal/galleton/galleton.json`, which is part of the CLI, and
+checks it against the SHA-256 there. If another CLI has already set up the same or a newer
+version, the CLI uses that one; an older one is upgraded. Nothing else downloads it: without it,
+`auth status` says that nobody is logged in, and searches and other public reads work.
 
 ## Login
 
@@ -62,12 +57,11 @@ there (and log in again if you want the website) so the browser gets its own ses
 ## Lifecycle
 
 Commands load config and credentials without starting anything. The first request that needs
-the account takes a process lease and starts, or reuses, one engine per state directory. The
-engine binds an OS-picked loopback port and reports it; the CLI checks its API token and health
-answer before using it. Separate commands, watches and the MCP server share it; `vinted mcp` and `vinted watch run`
-hold a lease for as long as they run, so the engine keeps renewing meanwhile. Ten seconds
-after the last client exits, the engine drains and stops; the next command starts it again on
-the same vault.
+the account connects to the running engine or starts it, and registers this Vinted site with it.
+The engine listens on a loopback port that the OS picks. It stops ten minutes after the last
+call from any program; the next command starts it again on the same vault. `vinted mcp` keeps it
+running for as long as it runs itself. No vinted command stops it, because other programs may be
+using it.
 
 Watch checks attach to the engine once per run, so a scheduled watch timer keeps a stored
 session renewed even when the watches themselves only read public pages.
@@ -83,28 +77,21 @@ vinted auth service status
 vinted auth service disable
 ```
 
-This writes a systemd user unit on Linux, a LaunchAgent on macOS, or a logon task on Windows,
-with absolute paths and the `HOME`, `XDG_*`, `VINTED_CONFIG`, `VINTED_BASE_URL`,
-`VINTED_PROXY`, `HTTP(S)_PROXY`/`NO_PROXY`, `SSL_CERT_FILE`/`SSL_CERT_DIR` and
-`VINTED_GALLETON_*` of the shell that enabled it. It never contains a
-credential: enable refuses a proxy variable carrying one. A Windows logon task cannot carry variables; it starts with the
-saved user environment, so enable refuses when one of those variables, set in the shell or
-not, differs there (match them with `setx` first). Linux user lingering is not enabled, so this is a login service,
-not renewal while the machine is off.
-
-For a container or another supervisor, run `vinted auth service run` in the foreground.
-`vinted auth service stop` stops an idle engine and refuses while clients are still attached.
+This writes a systemd user unit on Linux, a LaunchAgent on macOS, or a logon task on Windows. The
+service belongs to the shared engine, so `disable` ends background renewal for every CLI that
+uses Galleton, and says so. It deletes no login. Linux user lingering is not enabled, so this is a
+login service, not renewal while the machine is off.
 
 ## Egress, pacing and blocks
 
-The engine's adapter is generated, one provider per Vinted site: `vinted` for `www.vinted.com`
-(the same shape as galleton's `examples/adapters.vinted.json`), `vinted-fr`, `vinted-es`, and
-so on, plus `vinted-custom` for a `VINTED_BASE_URL`.
+The CLI registers one provider per Vinted site with the engine: `vinted` for `www.vinted.com`,
+`vinted-fr`, `vinted-es`, and so on, plus `vinted-custom` for a `VINTED_BASE_URL`.
 
-- **Proxy.** `VINTED_PROXY`, else the config `proxy`, reaches the engine through `proxy_env`,
-  so a proxy with credentials never lands in a file. Renewals and account requests use it and
-  never fall back to a direct connection. An engine records the adapter and proxy it started
-  with; a command configured differently refuses to attach until it is stopped.
+- **Proxy.** `VINTED_PROXY`, else the config `proxy`, else the one `HTTPS_PROXY` and friends pick,
+  is registered with the site and stored encrypted. Renewals and account requests use it and
+  never fall back to a direct connection. A command with a different proxy is refused, so a
+  session never changes its address by accident. A new login, `vinted config set proxy` and
+  `vinted auth refresh --change-proxy` are how you change it.
 - **Renewal.** `POST /web/api/auth/refresh` with an empty JSON body and the web app's own
   headers. Both `access_token_web` and `refresh_token_web` must come back in `Set-Cookie`, and
   `expires_in` schedules the next renewal five minutes before expiry. Only a renewal may set
@@ -114,14 +101,15 @@ so on, plus `vinted-custom` for a `VINTED_BASE_URL`.
   `.vinted.xx`.
 - **Blocks.** A Datadome or Cloudflare challenge (Datadome's even when served with HTTP
   200), or a 403 that is not a Vinted JSON error, during a renewal is a temporary refusal:
-  the engine backs off and keeps the credentials.
+  the engine keeps the credentials and pauses the whole site for the CLI's cooldown (6 hours),
+  also when no vinted process runs.
   When a CLI request is blocked, the CLI starts its cooldown and pauses the engine's provider
-  for as long, so no renewal goes out meanwhile; the pause survives an engine restart.
-  `vinted cooldown clear` lifts both. During a cooldown the engine is not started. A start
-  begins with every site paused (`galleton serve --pause`, 60 s at most); the starting
-  command deletes sessions a logout left queued and then resumes each site no cooldown
-  covers, all under the startup lock, so a block another process records meanwhile still
-  holds the engine.
+  for as long, so no renewal goes out meanwhile. The pause is saved in the vault. The engine
+  renews due sessions the moment it starts, and any program may start it, so a pause for a
+  stopped engine is written before anything can be sent (`galleton serve --pause`), and every
+  command applies the running cooldowns before it starts the engine. A pause lasts at most 24
+  hours; a longer cooldown is applied again by the next command that connects.
+  `vinted cooldown clear` lifts both.
 - **Pacing.** The CLI's request gate (one request per `request_interval`, two seconds by
   default, per site, shared by every process) stays in front of every engine call, and the
   engine spaces its own calls, renewals included, by the same interval.
@@ -131,12 +119,12 @@ so on, plus `vinted-custom` for a `VINTED_BASE_URL`.
 
 ## Storage
 
-The vault lives in `galleton/` next to `credentials.toml`, under
-`$XDG_CONFIG_HOME/vinted-cli`. The directory is private (0700), files are 0600, the extracted
-engine is 0700. The local API token and encryption key there administer the whole vault, and
-encryption does not protect against other processes running as the same user: do not share
-the directory or put it in public backups. On Windows the user profile's ACLs have to protect
-it.
+The shared vault lives in Galleton's own directory: `$XDG_CONFIG_HOME/galleton` on Linux,
+`~/Library/Application Support/galleton` on macOS and `%AppData%\galleton` on Windows. The
+directory is private (0700) and its files are 0600. The local API token and encryption key there
+administer the whole vault, and encryption does not protect against other processes running as
+the same user: do not share the directory or put it in public backups. On Windows the user
+profile's ACLs have to protect it.
 
 `auth status` and `profile list` stay offline and show `source: "galleton"` and the session
 ID. `auth status --check` asks the engine for its state (status, last and next renewal, access
@@ -148,18 +136,31 @@ command that reaches the engine retries it; this does not log the browser out.
 
 ## Upgrading from an older vinted-cli
 
+Versions 0.2 to 0.5 ran an engine of their own in `galleton/` next to `credentials.toml`. The
+first command that needs the login stops that engine, moves its sessions and pauses into the
+shared one and deletes the old directory. No new login is needed. If you had enabled background
+renewal, the old service is replaced by the shared one. If the login or the service cannot move,
+the command says so, the old directory stays, and the next command tries again. Logging out, or in
+again, also deletes a login that is still in the old directory.
+
+A login never changes its proxy in the move. If the current proxy differs from the one the old
+engine used, the command is refused. The old engine did not record the address of its proxy, so
+the first command after it stopped is refused as well when it used one: check `VINTED_PROXY` or
+the config `proxy`, then run `vinted auth refresh --change-proxy` once.
+
+Restart a running `vinted mcp` or
+`vinted watch run` after the update: the old program would start its own engine again.
+
 Older versions kept the cookie jar in `credentials.toml` and refreshed it themselves. This
 version never reads those cookies: such a profile shows `needs_login`, every account command
 asks for `vinted auth login`, and the next write of `credentials.toml` removes the old cookies.
-Import a fresh browser export once. `VINTED_COOKIES` is gone too; it would have needed the old
-in-process refresh.
+Import a fresh browser export once.
 
-## External daemon
+## Another state directory
 
-`VINTED_GALLETON_DIR`, `VINTED_GALLETON_URL` or `VINTED_GALLETON_TOKEN_FILE` point the CLI at
-a daemon you run yourself. The CLI then neither starts nor stops it, and its adapter has to
-name the providers as above (galleton's `examples/adapters.vinted.json` covers
-`www.vinted.com`). Normal use leaves these unset.
+`VINTED_GALLETON_DIR` selects another Galleton directory than the shared one, for example to
+keep these sessions apart. The CLI sets the engine up there in the same way. It then neither
+offers background renewal after a login nor warns about it.
 
 ## Renewal protocol diagnostics
 
@@ -184,7 +185,7 @@ provider response or establish why renewal failed.
 ## Verification
 
 Tests run the real pinned engine: the CLI suite drives every logged-in command through it
-against a fake Vinted that rotates its single-use refresh token in `Set-Cookie`, and checks
-that blocks pause the engine, that a different proxy is refused, that the vault holds no
-plain-text cookie and that the proxy carries the renewals. A TLS test checks rotation across
-an engine restart. No Vinted account is used in CI.
+against a fake Vinted that rotates its single-use refresh token in `Set-Cookie`. They check
+that a block holds the engine, also when another program starts it later, that a different proxy
+is refused, that the vault holds no plain-text cookie, that the proxy carries the renewals, and
+that a login written by Galleton v0.1.3 moves over. No Vinted account is used in CI.

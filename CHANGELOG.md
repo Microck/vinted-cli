@@ -9,6 +9,32 @@ upcoming changes appear under Unreleased.
      changes under a new `## X.Y.Z - YYYY-MM-DD` heading above the previous
      release, and keep `## Unreleased` above it for future changes. -->
 
+### Changed
+
+- The Session engine is now shared by every CLI that uses Galleton (v0.2.1). It
+  is no longer part of the binary: the first login downloads it once and checks
+  it against a pinned checksum. Your login moves over by itself with the first
+  command that needs it, and so does background renewal if you had it on. If you
+  use a proxy, you may have to confirm it once with
+  `vinted auth refresh --change-proxy`.
+  Restart a running `vinted mcp` or `vinted watch run` after the update.
+- `auth service disable` turns background renewal off for every CLI that shares
+  the engine.
+- The engine keeps running for ten minutes after the last command instead of ten
+  seconds.
+
+### Added
+
+- `auth refresh --change-proxy` moves a saved login to the current proxy.
+  `config set proxy` and a new login do the same.
+
+### Removed
+
+- `auth service run` and `auth service stop`. The engine starts and stops by
+  itself.
+- `VINTED_GALLETON_URL` and `VINTED_GALLETON_TOKEN_FILE`. Use
+  `VINTED_GALLETON_DIR` to select another engine directory.
+
 ## 0.5.2 - 2026-12-22
 
 ### Fixed

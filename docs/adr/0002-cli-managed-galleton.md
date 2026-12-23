@@ -1,7 +1,7 @@
 # 0002. The Galleton session engine owns the cookies
 
 Date: 2026-10-18
-Status: accepted
+Status: accepted; how the engine is installed, run, configured and stopped is superseded by [0003](0003-shared-galleton.md)
 
 ## Context
 

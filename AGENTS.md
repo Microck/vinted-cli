@@ -60,7 +60,7 @@ The imported browser cookies that let the CLI act as a Profile's account: `acces
 _Avoid_: Credentials, login
 
 **Session engine**:
-The pinned Galleton daemon (`internal/galleton`, `docs/galleton.md`), embedded in release builds or built locally on first use by a plain `go install`. It keeps every Session in an encrypted vault, renews it, and sends every logged-in request with its cookies. After `auth login` hands the export over, the CLI process never holds an account cookie.
+The Galleton daemon that all CLIs of the user share (`internal/galleton`, `docs/galleton.md`), downloaded on the first login from the release pinned in `internal/galleton/galleton.json`. It keeps every Session in an encrypted vault, renews it, and sends every logged-in request with its cookies. After `auth login` hands the export over, the CLI process never holds an account cookie.
 _Avoid_: Daemon (fine in code), vault, token store
 
 **Access token**:

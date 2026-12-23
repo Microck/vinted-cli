@@ -47,8 +47,11 @@ type App struct {
 	// proxyErr why the configured one is unusable.
 	proxyURL string
 	proxyErr error
-	// sessionClient is this invocation's lease on the session engine.
+	// sessionClient is this invocation's connection to the session engine.
 	sessionClient *galleton.Client
+	// changeProxy lets the next connection to the engine move the site's
+	// sessions to the current proxy. Only commands that ask for it set it.
+	changeProxy bool
 
 	Stdout io.Writer
 	Stderr io.Writer
@@ -70,20 +73,7 @@ type App struct {
 
 // Execute runs the CLI and returns the process exit code.
 func Execute(version string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// The bundled session engine's host process is this same executable.
-	if handled, err := galleton.HandleHost(args); handled {
-		if err != nil {
-			fmt.Fprintln(stderr, "vinted: session host:", err)
-			return 1
-		}
-		return 0
-	}
 	app := &App{Version: version, Stdin: stdin, Stdout: stdout, Stderr: stderr}
-	defer func() {
-		if app.sessionClient != nil {
-			app.sessionClient.Close()
-		}
-	}()
 	root := app.rootCmd()
 	root.SetArgs(args)
 	root.SetIn(stdin)

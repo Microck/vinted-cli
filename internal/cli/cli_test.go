@@ -3,42 +3,30 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Microck/vinted-cli/internal/cli"
+	"github.com/Microck/vinted-cli/internal/filelock"
 	"github.com/Microck/vinted-cli/internal/galleton"
-	"github.com/Microck/vinted-cli/internal/galleton/bundle"
 )
 
-// TestMain lets the test binary act as the CLI's session host: the CLI starts
-// the bundled Galleton daemon by re-executing itself, which here is this
-// binary. Every logged-in test runs the real pinned daemon against the fake.
 func TestMain(m *testing.M) {
-	if handled, err := galleton.HandleHost(os.Args[1:]); handled {
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
 	// ProxyFromEnvironment caches on first use. Isolate before any test
 	// constructs a client; buildEnv retains proxy settings for module downloads.
 	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
 		_ = os.Unsetenv(key)
 	}
 	code := m.Run()
-	if engineDir != "" {
-		os.RemoveAll(engineDir)
+	if engineBuilds != "" {
+		os.RemoveAll(engineBuilds)
 	}
 	os.Exit(code)
 }
@@ -48,84 +36,129 @@ func TestMain(m *testing.M) {
 var buildEnv = os.Environ()
 
 var (
-	engineOnce sync.Once
-	engineDir  string
-	enginePath string
-	engineErr  error
+	engineMu     sync.Mutex
+	engineBuilds string
 )
 
-// sourceEngine builds the pinned daemon once per test run, the way a plain
-// `go install` of the CLI prepares it on first use. Bundled test runs
-// (-tags galleton_bundle) extract the embedded engine instead.
-func sourceEngine(t *testing.T) string {
+// buildEngine builds a released Galleton once per test run. Every logged-in
+// test runs the real daemon against the fake site.
+func buildEngine(t *testing.T, version string) string {
 	t.Helper()
-	engineOnce.Do(func() {
-		download := exec.Command("go", "mod", "download", "-json", bundle.Module+"@"+bundle.Version)
-		download.Env = buildEnv
-		var out []byte
-		out, engineErr = download.Output()
-		if engineErr != nil {
-			return
+	engineMu.Lock()
+	defer engineMu.Unlock()
+	if engineBuilds == "" {
+		dir, err := os.MkdirTemp("", "vinted-engine-")
+		if err != nil {
+			t.Fatal(err)
 		}
-		var mod struct{ Dir string }
-		if engineErr = json.Unmarshal(out, &mod); engineErr != nil {
-			return
-		}
-		if engineDir, engineErr = os.MkdirTemp("", "vinted-engine-"); engineErr != nil {
-			return
-		}
-		enginePath = filepath.Join(engineDir, "galleton")
-		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", enginePath, "./cmd/galleton")
-		cmd.Dir = mod.Dir
-		cmd.Env = append(buildEnv, "GOWORK=off", "GOFLAGS=", "CGO_ENABLED=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			engineErr = fmt.Errorf("%v: %s", err, out)
-		}
-	})
-	if engineErr != nil {
-		t.Fatalf("building the pinned session engine: %v", engineErr)
+		engineBuilds = dir
 	}
-	return enginePath
+	path := filepath.Join(engineBuilds, "galleton-"+version)
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	download := exec.Command("go", "mod", "download", "-json", "github.com/Microck/galleton@"+version)
+	download.Env = append(buildEnv, "GOWORK=off", "GOFLAGS=")
+	raw, err := download.Output()
+	if err != nil {
+		t.Fatalf("downloading Galleton %s: %v", version, err)
+	}
+	var mod struct{ Dir string }
+	if err := json.Unmarshal(raw, &mod); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", path, "./cmd/galleton")
+	build.Dir = mod.Dir
+	build.Env = append(buildEnv, "GOWORK=off", "GOFLAGS=", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building Galleton %s: %v: %s", version, err, out)
+	}
+	return path
 }
 
-// seedEngine places the prepared engine where the CLI's source-build path
-// caches it, with its checksum, so no test rebuilds it.
-func seedEngine(t *testing.T, stateDir string) {
-	t.Helper()
-	if len(bundle.Binary) > 0 {
+// engineVersion is the Galleton release the CLI pins.
+const engineVersion = "v0.2.0"
+
+// installEngine puts the pinned Galleton where the first login would download
+// it to, so no test needs the network.
+func (h *harness) installEngine() {
+	h.t.Helper()
+	raw, err := os.ReadFile(buildEngine(h.t, engineVersion))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	name := "galleton"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(h.engineDir(), "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), raw, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// stopEngine ends the daemon, as it does by itself after ten idle minutes, and
+// waits until it let go of its vault.
+func (h *harness) stopEngine() {
+	h.t.Helper()
+	if !h.engineUp() {
 		return
 	}
-	src := sourceEngine(t)
-	bin := filepath.Join(stateDir, "bin")
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := h.engineClient().Shutdown(ctx); err != nil {
+		h.t.Fatal(err)
 	}
-	for _, d := range []string{filepath.Dir(stateDir), stateDir, bin} {
-		_ = os.Chmod(d, 0o700)
-	}
-	dst := filepath.Join(bin, "galleton-"+bundle.Version)
-	if err := os.Link(src, dst); err != nil {
-		in, err := os.Open(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer in.Close()
-		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.Copy(out, in); err != nil {
-			t.Fatal(err)
-		}
-		out.Close()
-	}
-	raw, err := os.ReadFile(dst)
+	lock, err := filelock.Acquire(ctx, filepath.Join(h.engineDir(), "daemon.lock"))
 	if err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
-	if err := os.WriteFile(dst+".sha256", []byte(fmt.Sprintf("%x\n", sha256.Sum256(raw))), 0o600); err != nil {
-		t.Fatal(err)
+	filelock.Release(lock)
+}
+
+// fakeSystemctl keeps every test away from the real service manager. It
+// records its calls and refuses to start units, as without a user session, so
+// Galleton starts its daemon itself. The launchctl also remembers whether an
+// agent is loaded: Galleton waits until launchd has forgotten the previous one.
+// Stopping the service of vinted-cli 0.5 can fail on its own (stop.fails), or be
+// the moment another command saves its login (new-credentials).
+func (h *harness) fakeSystemctl() {
+	h.t.Helper()
+	bin := filepath.Join(h.home, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		h.t.Fatal(err)
 	}
+	script := `#!/bin/sh
+cd '` + h.home + `' || exit 1
+echo "$*" >> systemctl.log
+[ ! -e systemctl.fails ] || exit 1
+case "$*" in
+*'disable --now vinted-session-'*|'unload '*vinted-session-*)
+	[ ! -e stop.fails ] || exit 1
+	[ ! -e new-credentials ] || mv new-credentials config/vinted-cli/credentials.toml;;
+*' start '*|kickstart*) exit 1;;
+bootstrap*) : > agent.loaded;;
+bootout*) rm agent.loaded;;
+print*) [ -e agent.loaded ];;
+esac
+`
+	for _, name := range []string{"systemctl", "launchctl"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	h.t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func (h *harness) systemctlCalls() string {
+	raw, _ := os.ReadFile(filepath.Join(h.home, "systemctl.log"))
+	return string(raw)
 }
 
 // harness drives the CLI through its entrypoint against a fake Vinted with
@@ -177,6 +210,14 @@ func (c *fakeClock) sent() []time.Time {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	h := newBareHarness(t)
+	h.installEngine()
+	return h
+}
+
+// newBareHarness is a machine where no program has set Galleton up.
+func newBareHarness(t *testing.T) *harness {
+	t.Helper()
 	fake := newFakeVinted(t)
 	home := t.TempDir()
 	clock := &fakeClock{now: time.Now()}
@@ -191,32 +232,24 @@ func newHarness(t *testing.T) *harness {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("VINTED_PROFILE", "")
 	t.Setenv("VINTED_CONFIG", "")
-	for _, k := range []string{"VINTED_GALLETON_DIR", "VINTED_GALLETON_URL", "VINTED_GALLETON_TOKEN_FILE"} {
-		t.Setenv(k, "")
-	}
+	t.Setenv("VINTED_GALLETON_DIR", "")
 	t.Setenv("VINTED_BASE_URL", fake.srv.URL)
 	t.Setenv("VINTED_NO_UPDATE_CHECK", "1")
 	t.Setenv("NO_COLOR", "")
 	h := &harness{t: t, fake: fake, home: home, clock: clock}
-	seedEngine(t, h.engineDir())
-	// Stop the daemon a test started before its directory is removed. Every
-	// CLI invocation has released its lease by now.
-	t.Cleanup(func() {
-		if _, err := os.Stat(h.engineDir()); err != nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := galleton.Stop(ctx, h.engineDir()); err != nil {
-			t.Errorf("stopping the session engine: %v", err)
-		}
-	})
+	h.fakeSystemctl()
+	t.Cleanup(h.stopEngine)
 	return h
 }
 
-// engineDir is the bundled session engine's private state directory.
+// engineDir is where all programs of the user share one Galleton.
 func (h *harness) engineDir() string {
-	return filepath.Join(h.home, "config", "vinted-cli", "galleton")
+	h.t.Helper()
+	dir, err := galleton.Dir() // It follows the harness's HOME and XDG_CONFIG_HOME.
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return dir
 }
 
 type result struct {

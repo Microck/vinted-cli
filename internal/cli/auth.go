@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -52,8 +53,9 @@ To import an export manually:
   3. Run this command and paste the file path or the header when asked, or
      pass --cookies FILE / --cookies-stdin.
 
-The cookies go into the bundled Galleton session engine's encrypted vault,
-never into credentials.toml. The engine renews the access token through
+The cookies go into the encrypted vault of Galleton, the session engine that
+all CLIs using it share, never into credentials.toml. The first login downloads
+it and checks its checksum. The engine renews the access token through
 Vinted's refresh endpoint before it expires, keeps the rotated cookies, and
 is the only party that ever uses the single-use refresh token. After the
 manual import, stop using that browser login (log out there and log in again
@@ -65,7 +67,7 @@ Google, Apple and Facebook accounts work the same way.
 In a terminal, a successful login then asks whether to keep it alive in the
 background, which is the same as running "vinted auth service enable".
 --service answers yes and --no-service answers no without asking; with
---no-input, in CI or with VINTED_GALLETON_* overrides it is not asked.
+--no-input, in CI or with VINTED_GALLETON_DIR it is not asked.
 
 Examples:
   vinted auth login
@@ -165,7 +167,7 @@ Examples:
 			}
 			// The status comes after the renewal choice, so it reflects it.
 			serr := a.offerRenewalService(cmd.Context(), want)
-			if err := a.Printer.Print(a.currentStatus()); err != nil {
+			if err := a.Printer.Print(a.currentStatus(cmd.Context())); err != nil {
 				return err
 			}
 			return serr
@@ -302,7 +304,7 @@ account from Vinted, which renews the access token first when it is due.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !check || a.Account == nil {
-				return a.printStatus(a.currentStatus())
+				return a.printStatus(a.currentStatus(cmd.Context()))
 			}
 			// A cooldown is not a verdict on the session, so it fails the check.
 			_, err := a.Client.Me(cmd.Context())
@@ -315,7 +317,7 @@ account from Vinted, which renews the access token first when it is due.`,
 			if merr == nil {
 				a.noteRenewal(meta.LastRefresh)
 			}
-			st := a.currentStatus()
+			st := a.currentStatus(cmd.Context())
 			st.Valid = &valid
 			st.LoggedIn = valid
 			if err != nil {
@@ -335,7 +337,7 @@ account from Vinted, which renews the access token first when it is due.`,
 }
 
 // currentStatus describes the active profile's session as stored right now.
-func (a *App) currentStatus() authStatus {
+func (a *App) currentStatus(ctx context.Context) authStatus {
 	st := authStatus{Profile: a.Profile, Domain: a.Cfg.Profiles[a.Profile].Domain}
 	if cd, err := a.Gate.Status(); err == nil && cd.Blocked {
 		st.Cooldown = &cd
@@ -345,11 +347,14 @@ func (a *App) currentStatus() authStatus {
 			st.Legacy = true
 			return st
 		}
+		if !a.engineSaved() {
+			return st // The engine that held it is gone.
+		}
 		st.SessionStored = true
 		st.LoggedIn, st.Source, st.SessionID, st.Account, st.UserID = true, "galleton", s.GalletonID, s.Login, s.UserID
 		st.UpdatedAt = timePtr(s.UpdatedAt)
 		st.RefreshExpires = timePtr(s.RefreshExpires)
-		st.Warning = a.renewalWarning(s)
+		st.Warning = a.renewalWarning(ctx, s)
 	}
 	return st
 }
@@ -363,13 +368,18 @@ func timePtr(t time.Time) *time.Time {
 }
 
 func (a *App) authRefreshCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "refresh",
 		Short: "Renew the access token now",
 		Long: `Ask the session engine to renew the access token now through Vinted's
 refresh endpoint. It renews on its own before expiry; this is for checking
 that the refresh token still works. It fails when Vinted has revoked the
-login, and then only a new "vinted auth login" helps.`,
+login, and then only a new "vinted auth login" helps.
+
+The session engine keeps the proxy a session was saved with, and a command
+with another one is refused. --change-proxy moves the sessions of this Vinted
+site to the current VINTED_PROXY or config proxy, or to a direct connection
+when there is none, and renews through it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.requireSession(); err != nil {
@@ -387,13 +397,15 @@ login, and then only a new "vinted auth login" helps.`,
 			if merr == nil {
 				a.noteRenewal(meta.LastRefresh)
 			}
-			st := a.currentStatus()
+			st := a.currentStatus(cmd.Context())
 			if merr == nil {
 				st.Engine = engineStateOf(meta)
 			}
 			return a.Printer.Print(st)
 		},
 	}
+	cmd.Flags().BoolVar(&a.changeProxy, "change-proxy", false, "send this session through the current proxy from now on")
+	return cmd
 }
 
 func (a *App) authLogoutCmd() *cobra.Command {

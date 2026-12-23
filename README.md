@@ -112,7 +112,7 @@ vinted auth login --cookies cookies.txt --domain vinted.fr
 cat cookies.txt | vinted auth login --cookies-stdin
 ```
 
-the cli needs `refresh_token_web` from the export (and normally `access_token_web` with it). `auth login` reads the export and hands it to the bundled [galleton](https://github.com/Microck/galleton) session engine, an encrypted vault next to `credentials.toml`; after that the cli never holds the cookies again. the engine renews the access token through vinted's own refresh endpoint before it expires, keeps the rotated cookies, and is the only thing that ever spends the single-use refresh token. after importing, log out of that browser session (or just log in again there): the browser still holds the refresh token the engine spends. vinted can still expire or revoke a session, so you may need to log in again.
+the cli needs `refresh_token_web` from the export (and normally `access_token_web` with it). `auth login` reads the export and hands it to the session engine, [galleton](https://github.com/Microck/galleton), which keeps it in an encrypted vault; after that the cli never holds the cookies again. the engine renews the access token through vinted's own refresh endpoint before it expires, keeps the rotated cookies, and is the only thing that ever spends the single-use refresh token. after importing, log out of that browser session (or just log in again there): the browser still holds the refresh token the engine spends. vinted can still expire or revoke a session, so you may need to log in again.
 
 check session status or refresh by hand:
 
@@ -122,7 +122,7 @@ vinted auth status --check    # asks the engine and vinted
 vinted auth refresh           # renew now
 ```
 
-the engine starts with the first command that needs the account and stops ten seconds after the last one. to keep it renewing between commands (and after a reboot, once you log in), run `vinted auth service enable`; `vinted auth service status / disable / stop / run` manage it. details: [docs/galleton.md](docs/galleton.md).
+the first login downloads the engine once, checks it against a pinned checksum and sets it up; there is nothing to install or configure. it starts with the first command that needs the account and stops ten minutes after the last one. to keep it renewing between commands (and after a reboot, once you log in), run `vinted auth service enable`; `vinted auth service status / disable` manage it. every cli that uses galleton shares one engine and one service, so `disable` turns background renewal off for all of them. details: [docs/galleton.md](docs/galleton.md).
 
 after a successful `vinted auth login` in a terminal it asks `keep this login alive in the background? [Y/n]`; yes runs `vinted auth service enable` for you. `--service` / `--no-service` answer without asking (`--service` works with `--no-input`); `--no-input`, CI and a non-terminal skip the question. without the service, `vinted auth status` and `vinted doctor` warn (without failing) when the login's refresh token expires within 48 hours.
 
@@ -134,6 +134,8 @@ vinted profile list
 vinted profile use alt
 vinted search "levis 501" --profile alt
 ```
+
+updating from 0.2 to 0.5 keeps your login: the first command that needs it moves it to the shared engine. if you use a proxy, you may have to confirm it once with `vinted auth refresh --change-proxy`. restart a running `vinted mcp` or `vinted watch run` after the update.
 
 upgrading from a version before the session engine: run `vinted auth login` once with a fresh export. older versions kept the cookies in `credentials.toml`; the new one never reads them and drops them on its first write.
 
@@ -172,7 +174,7 @@ what you should do:
 
 - keep intervals generous. a few watches every 15-30 minutes is fine; dozens every 15 minutes is not.
 - run the cli from the same network you browse vinted from. datacenter, vps and commercial vpn ip ranges are flagged far faster than a home connection.
-- if you need a proxy, set `proxy` in config.toml or `VINTED_PROXY` (`socks5h://127.0.0.1:1080`, `http://host:port`). all vinted traffic then goes through it, the session engine's token renewals included, and if it is unreachable the request fails with exit `6`; it never falls back to a direct connection. a running engine keeps the proxy it started with, and a command with a different one refuses to use it. config.toml is world-readable, so a proxy with credentials goes in `VINTED_PROXY` only (and then cannot be baked into `watch service install` or `auth service enable`).
+- if you need a proxy, set `proxy` in config.toml or `VINTED_PROXY` (`socks5h://127.0.0.1:1080`, `http://host:port`). all vinted traffic then goes through it, the session engine's token renewals included, and if it is unreachable the request fails with exit `6`; it never falls back to a direct connection. the engine keeps the proxy a login was saved with, encrypted, and refuses a command with a different one; `vinted config set proxy`, `vinted auth refresh --change-proxy` or a new login changes it. config.toml is world-readable, so a proxy with credentials goes in `VINTED_PROXY` only (and then cannot be baked into `watch service install`).
 - when you hit a block: stop, wait out the cooldown, open vinted in your normal browser and solve any captcha there. if the session stays blocked, export fresh cookies and run `vinted auth login` again.
 
 none of this makes automated use invisible. vinted can still block the session; the cli only makes it much less likely and stops making it worse when it happens.
@@ -182,7 +184,7 @@ none of this makes automated use invisible. vinted can still block the session; 
 | command | what it does |
 |---|---|
 | `auth login / status / refresh / logout` | import, inspect, refresh or forget a session |
-| `auth service enable / disable / status / run / stop` | keep the session engine renewing between commands |
+| `auth service enable / disable / status` | keep the session engine renewing between commands |
 | `profile list / use / remove` | several accounts side by side |
 | `search [text]` | catalog search with every web filter: `--catalog`, `--brand`, `--size`, `--condition`, `--color`, `--material`, `--pattern`, price and `--currency`, the category ones (`--video-game-rating`, `--platform`, `--model`, `--storage`, `--sim-lock`, `--language`), `--attr CODE=ID` for anything else; `--format jsonl` prints the result page on one line (`jq -c '.items[]'` for one item per line) |
 | `search filters` | the filters and option ids vinted offers for a search or `--catalog` (sizes, conditions, colours, materials, patterns...) |

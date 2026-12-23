@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 )
@@ -41,7 +40,7 @@ func Provider(base string) string {
 	return "vinted-custom"
 }
 
-// ProviderBase is the site behind an engine provider of Adapter(base, ...):
+// ProviderBase is the site behind an engine provider:
 // one of Vinted's sites, or base for "vinted-custom". "" for any other name.
 func ProviderBase(provider, base string) string {
 	for _, b := range allSites() {
@@ -91,38 +90,27 @@ type adapterProvider struct {
 	CookieDomain           string            `json:"cookie_domain,omitempty"`
 	ProtectedCookies       []string          `json:"protected_cookies"`
 	BlockSignatures        []blockSignature  `json:"block_signatures"`
+	BlockPauseSeconds      int               `json:"block_pause_seconds,omitempty"`
 	MinIntervalMS          int               `json:"min_interval_ms"`
 	KeepAlive              bool              `json:"keep_alive"`
 	MaxRequestBodyBytes    int               `json:"max_request_body_bytes"`
 	MaxResponseBodyBytes   int               `json:"max_response_body_bytes"`
-	ProxyEnv               string            `json:"proxy_env,omitempty"`
+	Proxy                  string            `json:"proxy,omitempty"`
 	AllowHTTPLoopback      bool              `json:"allow_http_loopback,omitempty"`
 }
 
-// Adapter renders the session engine's configuration: a provider for every
-// Vinted site, plus base when it is not one of them (VINTED_BASE_URL). With
-// proxyEnv set, every renewal and account request leaves through the proxy
-// in that environment variable and never directly. interval is the CLI's
-// request gap, which the engine keeps between its own calls too, renewals
-// included, since those do not pass the CLI's gate.
-func Adapter(base, proxyEnv string, interval time.Duration) ([]byte, error) {
-	bases := make([]string, 0, len(siteLanguages)+2)
-	bases = append(bases, DefaultBase)
-	for host := range siteLanguages {
-		bases = append(bases, "https://www."+host)
-	}
-	sort.Strings(bases[1:])
-	if Provider(base) == "vinted-custom" {
-		bases = append(bases, strings.TrimRight(base, "/"))
-	}
-	providers := make([]adapterProvider, 0, len(bases))
-	for _, b := range bases {
-		providers = append(providers, siteProvider(b, proxyEnv, interval))
-	}
-	return json.MarshalIndent(map[string]any{"providers": providers}, "", "  ")
+// ProviderConfig is the session engine's configuration for the site at base.
+// With a proxy, every renewal and account request leaves through it and never
+// directly; the engine stores its URL, credentials included, encrypted.
+// interval is the CLI's request gap, which the engine keeps between its own
+// calls too, renewals included, since those do not pass the CLI's gate.
+// cooldown is how long it stops for the whole site after a blocked renewal, also
+// when no command runs that could tell it to.
+func ProviderConfig(base, proxy string, interval, cooldown time.Duration) (json.RawMessage, error) {
+	return json.Marshal(siteProvider(strings.TrimRight(base, "/"), proxy, interval, cooldown))
 }
 
-func siteProvider(base, proxyEnv string, interval time.Duration) adapterProvider {
+func siteProvider(base, proxy string, interval, cooldown time.Duration) adapterProvider {
 	c := &Client{Base: base}
 	p := adapterProvider{
 		Name:          Provider(base),
@@ -150,11 +138,12 @@ func siteProvider(base, proxyEnv string, interval time.Duration) adapterProvider
 			{Status: []int{403, 503}, Header: "Cf-Mitigated", HeaderContains: "challenge"},
 			{Status: []int{403}, NotJSON: true},
 		},
+		BlockPauseSeconds:    int(cooldown / time.Second),
 		MinIntervalMS:        int(interval / time.Millisecond),
 		KeepAlive:            true,
 		MaxRequestBodyBytes:  MaxRequestBody,
 		MaxResponseBodyBytes: maxResponseBody,
-		ProxyEnv:             proxyEnv,
+		Proxy:                proxy,
 	}
 	h := map[string][]string{}
 	c.browserHeaders(h, "POST", false, false)
@@ -184,19 +173,6 @@ func siteProvider(base, proxyEnv string, interval time.Duration) adapterProvider
 		}
 	}
 	return p
-}
-
-// AllOrigins are the origins of every provider Adapter(base, ...) renders:
-// every Vinted site, plus base when it is not one of them.
-func AllOrigins(base string) []string {
-	var out []string
-	for _, b := range allSites() {
-		out = append(out, Origins(b)...)
-	}
-	if Provider(base) == "vinted-custom" {
-		out = append(out, Origins(base)...)
-	}
-	return out
 }
 
 // Origins are the origins of a site whose requests carry the account's

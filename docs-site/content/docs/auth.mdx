@@ -4,7 +4,7 @@ description: Sign in with a temporary browser or import cookies; the session eng
 ---
 
 Vinted has no password API worth using. Email, Google, Apple and Facebook accounts all end up
-at the same place, a pair of cookies in your browser. The CLI imports them into its bundled
+at the same place, a pair of cookies in your browser. The CLI imports them into its
 session engine, which renews the short-lived access token the same way the website does.
 
 <Callout type="idea" title="Why cookies">
@@ -59,7 +59,7 @@ background renewal on (launchd dev.micr.vinted-session-example)
 
 The account details are examples, and the background renewal message depends on the platform.
 To answer without a prompt, pass `--service` for yes or `--no-service` for no. The prompt is
-also skipped with `--no-input`, in CI or when using `VINTED_GALLETON_*` overrides.
+also skipped with `--no-input`, in CI or when `VINTED_GALLETON_DIR` is set.
 
 ## Export the cookies
 
@@ -127,10 +127,10 @@ rather than three commands later.
 
 ## Staying logged in
 
-The cookies live in the bundled [Galleton](https://github.com/Microck/galleton) session
-engine, an encrypted vault next to `credentials.toml`; after the import the CLI itself never
-holds them. The engine
-renews the access token through Vinted's refresh endpoint five minutes before it expires,
+The cookies live in the encrypted vault of the session engine,
+[Galleton](https://github.com/Microck/galleton); after the import the CLI itself never holds
+them. The first login downloads the engine once and checks it against a checksum the CLI
+contains. There is nothing to install or configure. The engine renews the access token through Vinted's refresh endpoint five minutes before it expires,
 keeps the cookies Vinted sends back, and is the only party that ever spends the single-use
 refresh token. Every logged-in request goes through it.
 
@@ -140,8 +140,8 @@ vinted auth status --check  # ask the engine and Vinted
 vinted auth refresh         # renew now; nonzero exit on failure
 ```
 
-The engine starts with the first command that needs the account and stops ten seconds after
-the last one exits. Watch checks attach to it on every run, so a scheduled watch keeps the
+The engine starts with the first command that needs the account and stops ten minutes after
+the last one. Watch checks attach to it on every run, so a scheduled watch keeps the
 session renewed. To keep it renewing between commands, and after a reboot once you log in:
 
 ```bash
@@ -150,9 +150,8 @@ vinted auth service status
 vinted auth service disable
 ```
 
-`vinted auth service run` runs it in the foreground for a container or another supervisor;
-`vinted auth service stop` stops an idle one. The service carries the paths and `VINTED_PROXY`
-of the shell that enabled it, never a credential.
+Every CLI that uses Galleton shares one engine and one service. `disable` therefore turns
+background renewal off for all of them; it deletes no login.
 
 After a successful `vinted auth login` in a terminal, the CLI offers to do this for you:
 
@@ -183,6 +182,11 @@ confirm why renewal failed. Inspect the engine before reconnecting; a protocol e
 not confirmation that the login was rejected.
 
 <Callout type="info" title="Upgrading from an older version">
+  Updating from 0.2 to 0.5 keeps your login: the first command that needs it moves it to the
+  shared engine. If you use a proxy, you may have to confirm it once with
+  `vinted auth refresh --change-proxy`. Restart a running `vinted mcp` or `vinted watch run`
+  after the update.
+
   Versions before the session engine kept the cookies in `credentials.toml`. This one never
   reads them: such a profile shows `needs_login`, and the next write of the file removes the
   old cookies. Run `vinted auth login` once with a fresh export.
@@ -205,9 +209,9 @@ vinted search "levis 501" --profile alt
   <Folder name="$XDG_CONFIG_HOME/vinted-cli" defaultOpen>
     <File name="config.toml" />
     <File name="credentials.toml" />
-    <Folder name="galleton">
-      <File name="(encrypted vault, engine, API token)" />
-    </Folder>
+  </Folder>
+  <Folder name="$XDG_CONFIG_HOME/galleton">
+    <File name="(encrypted vault, engine, API token)" />
   </Folder>
   <Folder name="$XDG_DATA_HOME/vinted-cli">
     <File name="state.db" />
@@ -216,7 +220,7 @@ vinted search "levis 501" --profile alt
 
 `credentials.toml` (mode `0600`) holds only which engine session each profile uses, the
 account id and the login. The cookies are in the encrypted vault under `galleton/` (directory
-`0700`, files `0600`). Its API token and key administer the whole vault, and encryption does
+`0700`, files `0600`), which other CLIs that use Galleton share. Its API token and key administer the whole vault, and encryption does
 not protect against other programs running as you, so treat the directory like a password:
 never share, commit or publicly back it up. Login reads the export you hand it and passes it on; after that no account cookie reaches the
 CLI process, and the values login handled are redacted from its output.

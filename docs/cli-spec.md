@@ -121,10 +121,10 @@ a challenge page is exit 5.
   `auth status --check`, `auth refresh` or `doctor` see a later engine renewal
   (`last_refresh`), the expiry moves forward by the same lifetime, since each renewal issues
   a new refresh token. After a successful login, when stdin and stderr are terminals, `--no-input`
-  is not set, `CI` is not `true` and no `VINTED_GALLETON_*` override is set, and the renewal
+  is not set, `CI` is not `true` and `VINTED_GALLETON_DIR` is not set, and the renewal
   service is not installed yet, it asks on stderr `keep this login alive in the background?
-  [Y/n]`. Yes or an empty line runs the `auth service enable` code path and reports the unit on
-  stderr; end of input counts as no; no prints ``run `vinted auth service enable` later to turn it on``. `--service`
+  [Y/n]`. Yes or an empty line runs the `auth service enable` code path and prints `background
+  renewal on` on stderr; end of input counts as no; no prints ``run `vinted auth service enable` later to turn it on``. `--service`
   answers yes without asking and always runs the enable again, which retries a half-failed
   one (works with `--no-input`; a failure is exit 1 with the login kept), `--no-service`
   answers no; the two are exclusive (exit 2). The status is printed on stdout after the
@@ -141,26 +141,28 @@ a challenge page is exit 5.
   not an authentication rejection. Public reads always use a guest jar, so `doctor` checks
   site reachability independently of the stored Session. A Profile saved by an older version reports `needs_login`. It also
   shows `refresh_expires` and, when that is within 48 h and the renewal service is not
-  installed, a `warning` (also printed on stderr; never with `VINTED_GALLETON_*` overrides,
+  installed, a `warning` (also printed on stderr; never with `VINTED_GALLETON_DIR`,
   whose owner runs the engine); the exit code is unchanged.
-- `auth refresh` asks the engine to renew now (through the request gate) and prints status
-  with the engine's view. A refused renewal is exit 3 and needs a new browser export.
+- `auth refresh [--change-proxy]` asks the engine to renew now (through the request gate) and
+  prints status with the engine's view. A refused renewal is exit 3 and needs a new browser
+  export. `--change-proxy` first moves the site's sessions to the current proxy.
 - `auth logout [--yes]` drops the stored reference, then deletes the engine's session. A
   deletion the engine refuses stays queued in `credentials.toml` and is retried by the next
   command that reaches the engine. This does not revoke the browser login.
-- `auth service enable|disable|status|run|stop` manages the session engine's optional
-  unattended renewal: `enable` installs a systemd user unit, LaunchAgent or Windows logon
-  task running `auth service run`, with the same frozen environment as watch units (and the
-  same refusal of a `VINTED_PROXY` with credentials); `status` never starts the engine;
-  `stop` refuses while clients hold leases.
+- `auth service enable|disable|status` manages unattended renewal through Galleton's own login
+  service (a systemd user unit, LaunchAgent or Windows logon task), which every CLI that uses
+  Galleton shares. `enable` sets the engine up if needed. `disable` removes the service for all of
+  them and says so on stderr. `status` (`running`, `startup_installed`, `state_dir`) never starts
+  or downloads the engine.
 
-Session mechanics: the account's cookies live only in the pinned Galleton daemon bundled in
-the binary (ADR 0002, `docs/galleton.md`). It renews the access token five minutes before the
+Session mechanics: the account's cookies live only in the user's shared Galleton daemon (ADR
+0003, `docs/galleton.md`), which the CLI downloads once, checked against the checksum it
+contains, when a login first needs it. No other command downloads it. It renews the access token five minutes before the
 `expires_in` Vinted returns, keeps every cookie a response sets except that only a renewal may
 set the two tokens, and relays every logged-in request with the cookies attached. A 401
 asks it to renew once and retries. Requests pass the CLI's gate first; a block also pauses the
-engine's provider for the cooldown. The account id is recorded at login. No password ever
-touches the CLI, and after the import no cookie enters its process.
+engine's provider for the cooldown, whether the engine runs or not. The account id is recorded at
+login. No password ever touches the CLI, and after the import no cookie enters its process.
 
 ### profile
 
@@ -326,7 +328,7 @@ Watches, Checks, Events and Sinks are defined in `AGENTS.md`.
   `vinted watch check --all --jitter <interval/10> --profile ...`. On Windows it
   prints the `schtasks` command to run by hand. The unit pins `HOME`, the XDG variables,
   `VINTED_CONFIG`, `VINTED_BASE_URL`, `VINTED_PROXY`, `HTTP(S)_PROXY`/`NO_PROXY`,
-  `SSL_CERT_FILE`/`SSL_CERT_DIR` and `VINTED_GALLETON_*` as they stood at install time, because a scheduler starts jobs with a bare environment. No
+  `SSL_CERT_FILE`/`SSL_CERT_DIR` and `VINTED_GALLETON_DIR` as they stood at install time, because a scheduler starts jobs with a bare environment. No
   credential is ever written: unit files are world-readable, so install refuses a proxy
   variable with credentials.
   On Linux install also runs `loginctl enable-linger`. `status` says
@@ -401,7 +403,7 @@ No MCP SDK.
   `hide`, `unhide`). Writing to other people or changing the account stays with the person
   at the terminal.
 - Every invocation re-reads config and credentials, so a long-running server follows a new
-  login, and takes and releases its own session engine lease.
+  login. The server keeps the session engine running for as long as it runs.
 - `vinted mcp install claude-code|codex|cursor` writes the entry into the harness config.
   Other entries and keys the CLI does not own survive. Output is
   `{harness,path,action,command,args}` with action `added`, `updated` or `unchanged`. The
@@ -448,7 +450,7 @@ No MCP SDK.
 - stderr: errors, prompts, progress, debug.
 - Prompts only when stdin, stdout and stderr are all TTYs and `--no-input` is absent.
 - Secrets never appear in argv: cookies come from a file, stdin or the prompt, and the proxy
-  reaches the session engine through its environment.
+  reaches the session engine through its authenticated local API.
 
 ## 8. Exit codes
 
@@ -481,7 +483,7 @@ version, OS/arch, command path (no argument values), endpoint path, HTTP status 
 |---|---|---|
 | config | `$XDG_CONFIG_HOME/vinted-cli/config.toml` | 0644 |
 | credentials | `$XDG_CONFIG_HOME/vinted-cli/credentials.toml` | 0600, locked/atomic updates |
-| session engine | `$XDG_CONFIG_HOME/vinted-cli/galleton/` (encrypted vault, extracted engine, API token) | 0700 dir, 0600 files |
+| session engine, shared by all CLIs that use Galleton | `$XDG_CONFIG_HOME/galleton/` (encrypted vault, program, API token) | 0700 dir, 0600 files |
 | state | `$XDG_DATA_HOME/vinted-cli/state.db` (SQLite) | 0600 |
 | logs, throttle state | `$XDG_STATE_HOME/vinted-cli/` (`throttle.json` 0600, locked/atomic updates) | |
 
@@ -501,14 +503,14 @@ interval = "15m"
 
 Env: `VINTED_PROFILE`, `VINTED_CONFIG` (config file path), `VINTED_ERROR_FORMAT`,
 `VINTED_BASE_URL` (tests), `VINTED_NO_UPDATE_CHECK`, `NO_COLOR`, `VINTED_PROXY`,
-`VINTED_GALLETON_DIR` / `VINTED_GALLETON_URL` / `VINTED_GALLETON_TOKEN_FILE` (use an
-externally run Galleton daemon instead of the bundled one).
+`VINTED_GALLETON_DIR` (another Galleton state directory than the shared one).
 `HTTPS_PROXY`/`HTTP_PROXY` apply only when no proxy is configured, to the session engine
 too; `VINTED_PROXY` (or
 config `proxy`, e.g. `socks5h://127.0.0.1:1080`, `http://host:port`) sends every Vinted
 request through that proxy, the session engine's renewals included, ignores `NO_PROXY`, and
-fails with exit 6 rather than going direct when the proxy is unreachable. A running engine
-keeps the proxy it started with; a command configured with another one refuses to attach. An invalid proxy fails every request with exit 2.
+fails with exit 6 rather than going direct when the proxy is unreachable. The engine
+keeps the proxy a session was saved with; a command configured with another one is refused with
+exit 2 until `config set proxy`, `auth refresh --change-proxy` or a new login changes it. An invalid proxy fails every request with exit 2.
 `request_interval` (top-level config key, default `2s`, floor `1s`) is the gap between two
 requests to one site.
 Precedence: flags > env > config.
@@ -570,10 +572,9 @@ shipping (never), settings edits (never), realtime chat push (`chat open` polls)
 
 ```
 cmd/vinted/main.go   entrypoint; lives under cmd/ so `go install` names the binary vinted
-cmd/bundle-galleton/ builds the pinned session engine for embedding
 internal/cli/        one file per noun
 internal/vinted/     client: account and guest transport, engine adapter, page parsing, items, users, chat, errors
-internal/galleton/   bundled session engine: pin, extraction, host process, SDK wrapper
+internal/galleton/   shared session engine: pinned release, SDK wrapper, move from the private one
 internal/store/      sqlite schema, watches, events, seen-state
 internal/watch/      check logic per target type, diffing, event construction
 internal/sink/       ntfy, webhook, exec
